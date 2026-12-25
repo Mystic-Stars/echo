@@ -149,8 +149,11 @@ fn day_recap_lines(
     let secs = stats::screen_secs(conn, range)?;
     let input = stats::input_totals(conn, range)?;
     let mut lines = vec![format!("{who}我们一起度过了 {}", format_duration(secs))];
-    if let Some(top) = stats::top_apps(conn, range, 1)?.first() {
-        let name = crate::report::app_label(conn, top.app_id)?;
+    let rules = crate::app_display::DisplayRules::read(conn)?;
+    let mut apps = stats::app_usage(conn, range)?;
+    rules.project_usage(&mut apps);
+    if let Some(top) = apps.first() {
+        let name = crate::report::display_label(conn, &rules, top.app_id)?;
         if !name.is_empty() {
             lines.push(format!("和 {name} 待得最久"));
         }

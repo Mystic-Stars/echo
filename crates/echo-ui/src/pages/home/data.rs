@@ -6,6 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
+use echo_core::app_display::DisplayRules;
 use echo_core::convert::format_duration;
 use echo_core::convert::lines::{self, DailyContext, TimeOfDay};
 use echo_core::daytime::{self, ConfiguredTz, DayStart, TimeZone};
@@ -40,6 +41,7 @@ pub struct Worker {
     db: Option<Db>,
     /// 进入首页时重查上周报告，定时刷新时复用。
     report: Option<(ReportPeriod, DayStart, Option<String>)>,
+    rules: DisplayRules,
     names: HashMap<AppId, String>,
     icons_sent: HashSet<AppId>,
     /// 「今日一句」按（逻辑日、时段、是否有数据）固定下来，避免每 5 秒换一句
@@ -104,7 +106,15 @@ impl Worker {
             }
         });
         let queried = db.and_then(|db| Self::query(db, now, start, &tz, delta.as_ref()));
+        let rules = db
+            .and_then(|db| DisplayRules::read(db.conn()).ok())
+            .unwrap_or_default();
         drop(snapshot);
+        if rules != self.rules {
+            self.names.clear();
+            self.line = None;
+            self.rules = rules;
+        }
         if queried.is_none() {
             self.db = None;
         }
@@ -116,6 +126,10 @@ impl Worker {
             d.merge_into(&mut summary);
         }
 
+        self.rules.project_usage(&mut summary.apps);
+        for segment in &mut summary.timeline {
+            segment.app_id = self.rules.primary(segment.app_id);
+        }
         let mut needed: Vec<AppId> = summary.top_apps(TOP_N).iter().map(|a| a.app_id).collect();
         needed.extend(summary.timeline.iter().map(|t| t.app_id));
         self.load_names(&needed);
@@ -213,7 +227,10 @@ impl Worker {
         let Some(db) = self.db() else { return };
         match db.apps() {
             Ok(apps) => {
-                self.names = apps.iter().map(|a| (a.id, a.label().to_string())).collect();
+                self.names = apps
+                    .iter()
+                    .map(|a| (a.id, self.rules.label(a).to_string()))
+                    .collect();
             }
             Err(e) => echo_core::log_warn!("主页：读取应用列表失败：{e}"),
         }

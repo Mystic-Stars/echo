@@ -4,6 +4,7 @@ import { Theme, Layout } from "../theme.slint";
 import { Label, Button, ButtonKind, Card } from "../components.slint";
 import { ScreenSimpleBars } from "../components/screen-charts.slint";
 import { ScreenAppIcon } from "../components/screen-calendar.slint";
+import { DisplayEditor } from "screen-display.slint";
 import { ScreenData } from "screen-data.slint";
 
 component DetailStat inherits Card {
@@ -55,6 +56,8 @@ export component ScreenAppDetail {
             }
             VerticalLayout {
                 alignment: center;
+                horizontal-stretch: 1;
+                preferred-width: 0px;
                 Label {
                     text: ScreenData.detail.app.name;
                     style: Theme.heading;
@@ -62,8 +65,17 @@ export component ScreenAppDetail {
                     overflow: elide;
                 }
             }
+            if !ScreenData.editing: Button {
+                text: "别名与合并";
+                clicked => { ScreenData.edit-display(); }
+            }
         }
 
+        if !ScreenData.editing && ScreenData.display-error != "": Label {
+            text: ScreenData.display-error;
+            color: Theme.danger;
+        }
+        if ScreenData.editing: DisplayEditor { }
         if !ScreenData.detail.loading: HorizontalLayout {
             spacing: Theme.space-16;
             DetailStat {

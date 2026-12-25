@@ -1,0 +1,143 @@
+import { Theme } from "../theme.slint";
+import { Label, Button, ButtonKind, Card, Tooltip } from "../components.slint";
+import { ScreenData, DisplayChoice } from "screen-data.slint";
+
+component Field inherits Rectangle {
+    in-out property <string> value <=> input.text;
+    in property <string> hint;
+    callback edited(string);
+
+    height: Theme.control-height;
+    horizontal-stretch: 1;
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.accent : Theme.border-strong;
+    background: Theme.surface-2;
+    clip: true;
+    if root.value == "": Label {
+        x: Theme.space-8;
+        width: parent.width - 2 * Theme.space-8;
+        height: 100%;
+        text: root.hint;
+        color: Theme.text-3;
+        overflow: elide;
+    }
+    input := TextInput {
+        x: Theme.space-8;
+        width: parent.width - 2 * Theme.space-8;
+        height: 100%;
+        single-line: true;
+        vertical-alignment: center;
+        font-size: Theme.body.size;
+        color: Theme.text;
+        selection-background-color: Theme.accent-soft;
+        selection-foreground-color: Theme.text;
+        accessible-label: root.hint;
+        edited => { root.edited(self.text); }
+    }
+}
+
+export component DisplayEditor inherits Card {
+    spacing: Theme.space-8;
+    HorizontalLayout {
+        spacing: Theme.space-12;
+        Label { text: "显示名称"; }
+        Field {
+            value <=> ScreenData.display-alias;
+            hint: ScreenData.original-name;
+        }
+        Button {
+            text: "恢复原名";
+            kind: ButtonKind.text;
+            clicked => { ScreenData.display-alias = ""; }
+        }
+    }
+    Label {
+        text: ScreenData.original-name + "  ·  " + ScreenData.original-path;
+        style: Theme.caption;
+        color: Theme.text-2;
+        wrap: char-wrap;
+    }
+    HorizontalLayout {
+        spacing: Theme.space-12;
+        Label { text: "合并展示 · 已选 " + ScreenData.selected-count + " 个"; }
+        Field {
+            hint: "搜索应用或路径";
+            edited(q) => { list.content-y = 0; ScreenData.filter-choices(q); }
+        }
+        Button {
+            text: "取消合并";
+            enabled: ScreenData.selected-count > 0;
+            kind: ButtonKind.text;
+            clicked => { ScreenData.clear-choices(); }
+        }
+    }
+    list := Flickable {
+        property <length> row-height: 54px;
+        property <int> first: max(0, floor(-self.content-y / self.row-height));
+        height: 3 * self.row-height;
+        content-width: self.width;
+        content-height: max(self.height, ScreenData.choices.length * self.row-height);
+        for i in min(ScreenData.choices.length, 4): row := Rectangle {
+            property <int> index: list.first + i;
+            property <DisplayChoice> app: ScreenData.choices[min(self.index, ScreenData.choices.length - 1)];
+            visible: self.index < ScreenData.choices.length;
+            y: self.index * list.row-height;
+            width: list.width;
+            height: list.row-height;
+            border-radius: Theme.radius-sm;
+            background: self.app.selected ? Theme.accent-soft : ta.has-hover ? Theme.surface-hover : Theme.transparent;
+            HorizontalLayout {
+                padding-left: Theme.space-8;
+                padding-right: Theme.space-8;
+                spacing: Theme.space-12;
+                Rectangle {
+                    horizontal-stretch: 1;
+                    preferred-width: 0px;
+                    VerticalLayout {
+                        alignment: center;
+                        Label { text: row.app.name; overflow: elide; }
+                        Label {
+                            text: row.app.path;
+                            style: Theme.caption;
+                            color: Theme.text-2;
+                            overflow: elide;
+                        }
+                    }
+                    ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { ScreenData.toggle-choice(row.app.id); }
+                    }
+                    Tooltip { text: row.app.path; active: ta.has-hover; }
+                }
+                Button {
+                    y: (parent.height - self.height) / 2;
+                    text: row.app.selected ? "移除" : "选择";
+                    kind: row.app.selected ? ButtonKind.text : ButtonKind.secondary;
+                    clicked => { ScreenData.toggle-choice(row.app.id); }
+                }
+            }
+        }
+        if ScreenData.choices.length == 0: Label {
+            text: "没有可合并的应用";
+            color: Theme.text-3;
+        }
+    }
+    Label {
+        text: "仅合并展示，排除规则仍按原应用生效。已合并的应用需先拆分。";
+        style: Theme.caption;
+        color: Theme.text-2;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        spacing: Theme.space-8;
+        Label {
+            horizontal-stretch: 1;
+            text: ScreenData.display-error;
+            color: Theme.danger;
+            overflow: elide;
+        }
+        Button { text: "取消"; clicked => { ScreenData.cancel-display(); } }
+        Button { text: "保存"; kind: ButtonKind.primary; clicked => { ScreenData.save-display(); } }
+    }
+}

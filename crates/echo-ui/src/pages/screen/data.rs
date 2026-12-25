@@ -5,6 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use echo_core::app_display::DisplayRules;
 use echo_core::daytime::{self, ConfiguredTz, DayStart};
 use echo_core::ipc::LiveDelta;
 use echo_core::model::{AppId, FocusSpan, TimeRange};
@@ -38,6 +39,7 @@ pub struct Output {
 #[derive(Default)]
 pub struct Worker {
     db: Option<Db>,
+    rules: DisplayRules,
     names: HashMap<AppId, String>,
     first_seen: HashMap<AppId, i64>,
     earliest: Option<i64>,
@@ -114,7 +116,15 @@ impl Worker {
 
         let queried =
             db.and_then(|db| Self::query(db, range, prev_range, detail_days.as_deref(), p.mode));
+        let rules = db
+            .and_then(|db| DisplayRules::read(db.conn()).ok())
+            .unwrap_or_default();
         drop(snapshot);
+        if rules != self.rules {
+            self.names.clear();
+            self.first_seen.clear();
+            self.rules = rules;
+        }
         if queried.is_none() {
             self.db = None;
         }
@@ -134,6 +144,10 @@ impl Worker {
             }
         }
 
+        self.rules.project_spans(&mut spans);
+        if let Some(week) = &mut detail_spans {
+            self.rules.project_spans(week);
+        }
         let ids: Vec<AppId> = view::usage(&spans).iter().map(|a| a.app_id).collect();
         let mut want = ids.clone();
         want.extend(job.detail);
@@ -221,8 +235,17 @@ impl Worker {
         let Some(db) = self.db() else { return };
         match db.apps() {
             Ok(apps) => {
-                self.names = apps.iter().map(|a| (a.id, a.label().to_string())).collect();
-                self.first_seen = apps.iter().map(|a| (a.id, a.first_seen)).collect();
+                self.names = apps
+                    .iter()
+                    .map(|a| (a.id, self.rules.label(a).to_string()))
+                    .collect();
+                self.first_seen.clear();
+                for app in apps.iter().filter(|a| !a.excluded) {
+                    self.first_seen
+                        .entry(self.rules.primary(app.id))
+                        .and_modify(|first| *first = (*first).min(app.first_seen))
+                        .or_insert(app.first_seen);
+                }
             }
             Err(e) => echo_core::log_warn!("屏幕使用：读取应用列表失败：{e}"),
         }
@@ -259,6 +282,76 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grouped_history_and_live_tail_share_one_trend_and_detail() {
+        use super::super::{charts, period::Mode};
+        use echo_core::daytime::FixedOffset;
+        use echo_core::model::NewApp;
+        let db = Db::open_in_memory().unwrap();
+        let register = |path: &str| {
+            let id = db
+                .ensure_app(
+                    &NewApp {
+                        exe_path: path.into(),
+                        exe_name: "java.exe".into(),
+                        ..Default::default()
+                    },
+                    1,
+                )
+                .unwrap();
+            db.app(id).unwrap().unwrap()
+        };
+        let a = register("a/java.exe");
+        let b = register("b/java.exe");
+        let c = register("c/java.exe");
+        DisplayRules::default().save(&db, &a, "MC", &[&b]).unwrap();
+        let rules = DisplayRules::read(db.conn()).unwrap();
+        let tz = FixedOffset(0);
+        let start = DayStart::default();
+        let today = time::Date::from_ordinal_date(2026, 7).unwrap();
+        let p = Period::containing(Mode::Week, today);
+        let days = view::day_ranges(&p, start, &tz);
+        let t = days[0].1.start;
+        let u = days[1].1.start;
+        let span = |app_id, start_ts, end_ts| FocusSpan {
+            app_id,
+            start_ts,
+            end_ts,
+        };
+        let mut spans = vec![
+            span(a.id, t, t + 60),
+            span(c.id, t + 60, t + 120),
+            span(b.id, u, u + 60),
+        ];
+        let delta = LiveDelta {
+            focus: vec![span(b.id, u, u + 120)],
+            ..Default::default()
+        };
+        merge_live(&mut spans, &delta, TimeRange::new(t, u + 120));
+        rules.project_spans(&mut spans);
+        let names = HashMap::from([(a.id, rules.label(&a).to_string())]);
+        let v = view::build(&Inputs {
+            period: p,
+            today,
+            now: days[2].1.start,
+            day_start: start,
+            tz: &tz,
+            spans: &spans,
+            prev_secs: 0,
+            earliest: Some(t),
+            names: &names,
+        });
+        assert_eq!(v.total_secs, 240);
+        assert_eq!(v.apps.len(), 2);
+        let row = &v.apps[0];
+        assert_eq!(row.name, "MC");
+        assert_eq!(row.secs, 180);
+        assert_eq!(row.share, 0.75);
+        assert_eq!(row.trend, charts::trend_path(&[60, 120, 0], 7));
+        let daily = detail::per_day(&spans, a.id, &days);
+        assert_eq!((daily[0].1, daily[1].1), (60, 120));
+    }
 
     #[test]
     fn merged_row_does_not_duplicate_the_live_tail() {

@@ -8,6 +8,7 @@
 mod charts;
 mod data;
 mod detail;
+mod display;
 mod period;
 mod view;
 
@@ -47,6 +48,7 @@ struct ScreenState {
     last_day: Cell<Date>,
     timer: slint::Timer,
     busy: Cell<bool>,
+    editor: RefCell<Option<display::Editor>>,
     detail: Cell<Option<AppId>>,
     show_all: Cell<bool>,
     /// 保留上次查询结果，用于增量更新图表、展开应用表和查日历对应的日期。
@@ -70,6 +72,7 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         last_day: Cell::new(today(ctx)),
         timer: slint::Timer::default(),
         busy: Cell::new(false),
+        editor: RefCell::default(),
         detail: Cell::new(None),
         show_all: Cell::new(false),
         view: RefCell::default(),
@@ -116,6 +119,15 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         }
     });
     on!(on_open_app, |s, id| s.open_app(AppId::from(id)));
+    on!(on_edit_display, |s| s.edit_display());
+    on!(on_cancel_display, |s| s.cancel_display());
+    on!(on_save_display, |s| s.save_display());
+    on!(on_toggle_choice, |s, id| s
+        .update_editor(|e| e.toggle(id.into())));
+    on!(on_clear_choices, |s| s
+        .update_editor(|e| e.selected.clear()));
+    on!(on_filter_choices, |s, q| s
+        .update_editor(|e| e.filter = q.to_lowercase()));
     on!(on_close_app, |s| s.close_app());
     on!(on_toggle_all, |s| {
         s.show_all.set(!s.show_all.get());
@@ -129,6 +141,11 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
 
     let w = Rc::downgrade(&state);
     ctx.on_page_shown(move |page| {
+        if page != Page::Screen
+            && let Some(s) = w.upgrade()
+        {
+            s.cancel_display();
+        }
         if page == Page::Screen
             && let Some(s) = w.upgrade()
         {
@@ -257,6 +274,7 @@ impl ScreenState {
     }
 
     fn close_app(&self) {
+        self.cancel_display();
         self.detail.set(None);
         if let Some(ui) = self.ui.upgrade() {
             ui.global::<ScreenData>().set_detail_open(false);
