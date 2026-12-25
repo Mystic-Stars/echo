@@ -4,21 +4,23 @@
 //! - `QUNS_PRESENTATION_MODE`：演示模式；
 //! - `QUNS_QUIET_TIME`：系统的「安静时间」（新用户首次登录后的一小时），按专注处理。
 //!
-//! 系统「专注助手 / 勿扰」没有公开 API 能可靠读取（只有未公开的 WNF 状态），所以这里不读。
-//! 不过我们的提醒都是 Toast，专注 / 勿扰开着时 Windows 本身就不会弹横幅，而是直接收进通知中心，
-//! 等于系统替我们遵从了它；代价是那条提醒不会被推迟到专注结束后再弹。
+//! 成就解锁时另外检查支持的 Windows 专注会话。旧系统仍由 Shell 处理 Toast 横幅，
+//! 不读取未公开的勿扰状态。
 
 use echo_core::reminder::DndInput;
+use windows::Foundation::Metadata::ApiInformation;
+use windows::UI::Shell::FocusSessionManager;
+use windows::core::h;
 use windows_sys::Win32::UI::Shell::{
-    QUNS_APP, QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_QUIET_TIME, QUNS_RUNNING_D3D_FULL_SCREEN,
-    SHQueryUserNotificationState,
+    QUNS_APP, QUNS_BUSY, QUNS_NOT_PRESENT, QUNS_PRESENTATION_MODE, QUNS_QUIET_TIME,
+    QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState,
 };
 
 /// 查询失败返回 `None`（调用方决定按不打扰还是按可打扰处理）。
 pub fn query() -> Option<DndInput> {
     let mut state = 0;
     let hr = unsafe { SHQueryUserNotificationState(&mut state) };
-    if hr < 0 {
+    if hr < 0 || state == QUNS_NOT_PRESENT {
         return None;
     }
     Some(DndInput {
@@ -26,4 +28,20 @@ pub fn query() -> Option<DndInput> {
         presentation: state == QUNS_PRESENTATION_MODE,
         focus_assist: state == QUNS_QUIET_TIME,
     })
+}
+
+/// 里程碑卡片不经过系统 Toast，需在启动窗口前检查专注会话。
+pub fn achievement_state(follow_focus: bool) -> Option<DndInput> {
+    let mut state = query()?;
+    if follow_focus
+        && !state.focus_assist
+        && ApiInformation::IsTypePresent(h!("Windows.UI.Shell.FocusSessionManager")).ok()?
+        && FocusSessionManager::IsSupported().ok()?
+    {
+        state.focus_assist = FocusSessionManager::GetDefault()
+            .ok()?
+            .IsFocusActive()
+            .ok()?;
+    }
+    Some(state)
 }

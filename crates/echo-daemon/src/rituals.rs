@@ -175,7 +175,7 @@ impl Daemon {
         echo_core::log_info!("解锁成就 {}", d.id);
         let active = self.rec.is_recording() && !self.rec.is_away() && !self.rec.is_paused();
         // 查询失败时按免打扰处理，宁可等下次打开界面庆祝也不在状态不明时打扰
-        let dnd = crate::dnd::query();
+        let dnd = crate::dnd::achievement_state(self.config.dnd.follow_focus_assist);
         if !dnd.is_some_and(|dnd| {
             achievements::should_announce(&self.config, now, dnd, active, &self.tz)
         }) {
