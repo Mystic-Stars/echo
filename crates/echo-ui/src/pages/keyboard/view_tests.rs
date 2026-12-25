@@ -55,6 +55,17 @@ fn generic_and_sided_modifiers_both_map() {
 }
 
 #[test]
+fn shortcut_ranking_keeps_all_rows_and_long_names() {
+    let today = date!(2026 - 12 - 12);
+    let mut s = summary(&[]);
+    s.shortcuts = (1..=9).map(|i| (format!("Ctrl+{i}"), 10 - i)).collect();
+    s.shortcuts.push(("Win+Ctrl+Shift+Right".into(), 1));
+    let v = build(Period::Today, today, today, today, &s);
+    assert_eq!(v.shortcuts.len(), 10);
+    assert_eq!(v.shortcuts[9].keys, ["Win+Ctrl+Shift+Right"]);
+}
+
+#[test]
 fn shortcuts_hours_and_mouse() {
     let today = date!(2026 - 12 - 12);
     let v = build(

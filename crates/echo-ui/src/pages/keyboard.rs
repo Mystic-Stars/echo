@@ -53,6 +53,7 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
     STATE.with(|s| *s.borrow_mut() = Some(state.clone()));
 
     let d = ui.global::<KeyboardData>();
+    setup_shortcuts(ui, ctx);
     d.set_keys(ModelRc::from(state.keys.clone()));
     d.set_shortcuts(ModelRc::from(state.shortcuts.clone()));
     d.set_hours(ModelRc::from(state.hours.clone()));
@@ -73,6 +74,44 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         {
             state.refresh();
         }
+    });
+}
+
+fn setup_shortcuts(ui: &AppWindow, ctx: &Rc<AppCtx>) {
+    use echo_core::shortcuts::{self, Shortcut};
+
+    let names = Rc::new(VecModel::from(
+        ctx.config()
+            .record
+            .shortcuts
+            .iter()
+            .map(SharedString::from)
+            .collect::<Vec<_>>(),
+    ));
+    let d = ui.global::<KeyboardData>();
+    d.set_allowlist(ModelRc::from(names.clone()));
+    let ctx = ctx.clone();
+    d.on_edit_shortcut(move |action, value| {
+        let mut next = ctx.config().record.shortcuts.clone();
+        match action.as_str() {
+            "add" => {
+                let Some(combo) = Shortcut::parse(value.as_str()) else {
+                    return "组合无效，请输入 Ctrl、Alt 或 Win 加一个主键，如 Alt+S".into();
+                };
+                if next.contains(&combo.name) {
+                    return "白名单已包含这个组合".into();
+                }
+                next.insert(0, combo.name);
+            }
+            "remove" => next.retain(|name| name != value.as_str()),
+            "restore" => next = shortcuts::defaults(),
+            _ => return "操作无效".into(),
+        }
+        if !ctx.update_record(|record| record.shortcuts.clone_from(&next)) {
+            return "保存失败，请检查配置文件是否可写".into();
+        }
+        names.set_vec(next.into_iter().map(SharedString::from).collect());
+        SharedString::default()
     });
 }
 
