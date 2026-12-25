@@ -144,7 +144,7 @@ impl ScreenState {
         match result {
             Some(Ok(())) => {
                 self.cancel_display();
-                self.refresh();
+                self.refresh(false);
             }
             Some(Err(e)) => d.set_display_error(e.into()),
             None => {}

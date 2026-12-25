@@ -121,7 +121,7 @@ fn setup_shortcuts(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         if !ctx.update_record(|record| record.shortcuts.clone_from(&next)) {
             return "保存失败，请检查配置文件是否可写".into();
         }
-        names.set_vec(next.into_iter().map(SharedString::from).collect());
+        names.set_vec(next.into_iter().map(SharedString::from).collect::<Vec<_>>());
         SharedString::default()
     });
 }
