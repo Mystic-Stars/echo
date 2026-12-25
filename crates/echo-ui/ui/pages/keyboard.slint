@@ -55,7 +55,7 @@ component ShortcutPager inherits HorizontalLayout {
     in-out property <int> offset;
     spacing: Theme.space-8;
     Label {
-        text: "\(root.offset + 1)–\(min(root.count, root.offset + 6)) / \(root.count)";
+        text: (root.offset + 1) + "–" + min(root.count, root.offset + 6) + " / " + root.count;
         color: Theme.text-2;
         style: Theme.caption;
         horizontal-stretch: 1;
@@ -111,7 +111,7 @@ component ShortcutSettings inherits Card {
     property <string> error;
     property <int> offset;
     property <int> size: KeyboardData.allowlist.length;
-    title: "快捷键白名单 · \(root.size) 项";
+    title: "快捷键白名单 · " + root.size + " 项";
     flat: true;
     action-text: root.expanded ? "收起" : "管理";
     action-clicked => { root.expanded = !root.expanded; }
