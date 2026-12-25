@@ -50,6 +50,30 @@ export global KeyboardData {
     callback period-changed(int);
 }
 
+component ShortcutPager inherits HorizontalLayout {
+    in property <int> count;
+    in-out property <int> offset;
+    spacing: Theme.space-8;
+    Label {
+        text: "\(root.offset + 1)–\(min(root.count, root.offset + 6)) / \(root.count)";
+        color: Theme.text-2;
+        style: Theme.caption;
+        horizontal-stretch: 1;
+    }
+    Button {
+        text: "上一页";
+        kind: ButtonKind.text;
+        enabled: root.offset > 0;
+        clicked => { root.offset = max(0, root.offset - 6); }
+    }
+    Button {
+        text: "下一页";
+        kind: ButtonKind.text;
+        enabled: root.offset + 6 < root.count;
+        clicked => { root.offset += 6; }
+    }
+}
+
 component ShortcutsCard inherits Card {
     in property <float> grow;
 
@@ -80,30 +104,6 @@ component ShortcutsCard inherits Card {
         horizontal-alignment: center;
     }
     Rectangle { vertical-stretch: 1; }
-}
-
-component ShortcutPager inherits HorizontalLayout {
-    in property <int> count;
-    in-out property <int> offset;
-    spacing: Theme.space-8;
-    Label {
-        text: "\(root.offset + 1)–\(min(root.count, root.offset + 6)) / \(root.count)";
-        color: Theme.text-2;
-        style: Theme.caption;
-        horizontal-stretch: 1;
-    }
-    Button {
-        text: "上一页";
-        kind: ButtonKind.text;
-        enabled: root.offset > 0;
-        clicked => { root.offset = max(0, root.offset - 6); }
-    }
-    Button {
-        text: "下一页";
-        kind: ButtonKind.text;
-        enabled: root.offset + 6 < root.count;
-        clicked => { root.offset += 6; }
-    }
 }
 
 component ShortcutSettings inherits Card {
