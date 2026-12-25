@@ -113,6 +113,11 @@ use crate::clock::now_unix;
 
 /// 设了 `ECHO_NO_DAEMON`（演示数据、截图脚本）时不自动启动后台记录程序。
 fn auto_start_allowed() -> bool {
+    // 离屏截图只读现有统计，不启动后台，不向演示库追加这台机器的活动。
+    #[cfg(debug_assertions)]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(crate::snapshot::FLAG)) {
+        return false;
+    }
     std::env::var_os("ECHO_NO_DAEMON").is_none_or(|v| v.is_empty())
         && std::env::current_exe().is_ok_and(|exe| exe.with_file_name("EchoDaemon.exe").exists())
 }
