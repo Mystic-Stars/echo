@@ -297,6 +297,22 @@ mod tests {
     }
 
     #[test]
+    fn morning_lunar_birthday_respects_leap_month_and_holiday_switch() {
+        let mut cfg = Config::default();
+        cfg.rituals.birthday = Some("lunar-leap:06-01".into());
+        let card = |day: &str, config: &Config| {
+            let mut a = CardArgs::new(CardKind::Morning);
+            a.day = daytime::parse_day_key(day);
+            build(&a, None, config, 1_765_000_000, &SystemTz).illustration
+        };
+        assert_ne!(card("2025-06-25", &cfg), "bobo-birthday");
+        assert_eq!(card("2025-07-25", &cfg), "bobo-birthday");
+        assert_eq!(card("2026-07-14", &cfg), "bobo-birthday");
+        cfg.rituals.holidays = false;
+        assert_ne!(card("2026-07-14", &cfg), "bobo-birthday");
+    }
+
+    #[test]
     fn morning_with_db() {
         let db = echo_core::Db::open_in_memory().unwrap();
         let cfg = Config::default();

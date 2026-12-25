@@ -5,7 +5,7 @@ import { Theme } from "../theme.slint";
 import { ScrollView, PageHeader, Card, Label, Divider, VDivider, Dropdown, Switch, Button, ButtonKind, Icon, Icons, Bobo, BoboPose } from "../components.slint";
 import { SettingsNav, ThemeChoice, SettingRow, AccentSwatch, AppPicker, ConfirmDialog } from "settings-parts.slint";
 import { DeveloperPanel } from "developer.slint";
-import { BirthdayPicker } from "../components/celebrate-birthday.slint";
+import { BirthdayPicker, BirthdayData } from "../components/celebrate-birthday.slint";
 
 
 /// 当前统计名单里的一项。
@@ -207,7 +207,11 @@ export component SettingsPage {
                         Divider { }
                         SettingRow {
                             title: "生日";
-                            description: "这一天波波会换上节日装扮，只保存在本机";
+                            description-danger: BirthdayData.failed;
+                            description: BirthdayData.failed ? "保存失败，本次运行仍生效"
+                                : BirthdayData.preview + (BirthdayData.calendar == 2
+                                    ? "\n无对应闰月时按同名月份过，三十遇小月改为廿九"
+                                    : BirthdayData.calendar == 1 ? "\n三十遇小月改为廿九" : "");
                             BirthdayPicker { }
                         }
                         Divider { }

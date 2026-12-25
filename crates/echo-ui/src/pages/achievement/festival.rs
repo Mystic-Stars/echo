@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use echo_core::daytime::local_date;
-use echo_core::festival;
+use echo_core::festival::{self, Birthday, Calendar};
 use slint::ComponentHandle;
 use time::Date;
 
@@ -74,50 +74,84 @@ fn invalidate() {
 /// 设置页「通用 → 生日」。
 pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
     let data = ui.global::<BirthdayData>();
-    let (m, d) = ctx
+    let (weak, c) = (ui.as_weak(), ctx.clone());
+    data.on_changed(move |index, m, d| {
+        let Some(ui) = weak.upgrade() else { return };
+        let data = ui.global::<BirthdayData>();
+        let calendar = match index {
+            1 => Calendar::Lunar,
+            2 => Calendar::LunarLeap,
+            _ => Calendar::Solar,
+        };
+        let month = m.clamp(0, 12) as u8;
+        let day = d.clamp(0, i32::from(calendar.max_day(month))) as u8;
+        let value = Birthday {
+            calendar,
+            month,
+            day,
+        };
+        if month > 0 && day > 0 {
+            save(&data, &c, Some(value));
+        } else {
+            show(&data, &c, value);
+        }
+    });
+    let (weak, c) = (ui.as_weak(), ctx.clone());
+    data.on_clear(move || {
+        if let Some(ui) = weak.upgrade() {
+            save(&ui.global::<BirthdayData>(), &c, None);
+        }
+    });
+    refresh(ui, ctx);
+}
+
+pub fn refresh(ui: &AppWindow, ctx: &AppCtx) {
+    let selected = ctx
         .config()
         .rituals
         .birthday
         .as_deref()
-        .and_then(festival::parse_birthday)
-        .unwrap_or((0, 0));
-    show(&data, m, d);
-
-    {
-        let (weak, ctx) = (ui.as_weak(), ctx.clone());
-        data.on_changed(move |m, d| {
-            let Some(ui) = weak.upgrade() else { return };
-            let data = ui.global::<BirthdayData>();
-            let m = u8::try_from(m.clamp(0, 12)).unwrap_or(0);
-            let mut d = u8::try_from(d.clamp(0, 31)).unwrap_or(0);
-            // 换到天数更少的月份时，把日期夹到月底
-            if m > 0 && d > festival::max_days_in_month(m) {
-                d = festival::max_days_in_month(m);
-            }
-            show(&data, m, d);
-            if m > 0 && d > 0 {
-                ctx.update_config(|cfg| {
-                    cfg.rituals.birthday = Some(festival::format_birthday(m, d));
-                });
-                invalidate();
-            }
-        });
-    }
-    {
-        let (weak, ctx) = (ui.as_weak(), ctx.clone());
-        data.on_clear(move || {
-            let Some(ui) = weak.upgrade() else { return };
-            show(&ui.global::<BirthdayData>(), 0, 0);
-            if ctx.config().rituals.birthday.is_some() {
-                ctx.update_config(|cfg| cfg.rituals.birthday = None);
-            }
-            invalidate();
-        });
-    }
+        .and_then(festival::parse_birthday);
+    show(&ui.global::<BirthdayData>(), ctx, selected.unwrap_or(EMPTY));
 }
 
-fn show(data: &BirthdayData<'_>, month: u8, day: u8) {
-    data.set_month_index(i32::from(month) - 1);
-    data.set_day(i32::from(day));
-    data.set_max_day(i32::from(festival::max_days_in_month(month)));
+const EMPTY: Birthday = Birthday {
+    calendar: Calendar::Solar,
+    month: 0,
+    day: 0,
+};
+
+fn save(data: &BirthdayData<'_>, ctx: &AppCtx, value: Option<Birthday>) {
+    let next = value.map(Birthday::to_config);
+    if ctx.config().rituals.birthday != next || data.get_failed() {
+        data.set_failed(!ctx.update_config(|cfg| cfg.rituals.birthday = next));
+        invalidate();
+    }
+    show(data, ctx, value.unwrap_or(EMPTY));
+}
+
+fn show(data: &BirthdayData<'_>, ctx: &AppCtx, value: Birthday) {
+    data.set_calendar(value.calendar as i32);
+    data.set_month_index(i32::from(value.month) - 1);
+    data.set_day(i32::from(value.day));
+    data.set_max_day(i32::from(value.calendar.max_day(value.month)));
+    let today = local_date(now_unix(), &ctx.config().record.time_zone());
+    let preview = if value.day == 0 || value.month == 0 {
+        "只保存在本机".to_owned()
+    } else if let Some(d) = value.next_on_or_after(today) {
+        let label = if d == today {
+            "今天过生日"
+        } else {
+            "下次生日"
+        };
+        format!(
+            "{label} · {} 年 {} 月 {} 日",
+            d.year(),
+            d.month() as u8,
+            d.day()
+        )
+    } else {
+        "超出农历换算范围".to_owned()
+    };
+    data.set_preview(preview.into());
 }

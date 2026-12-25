@@ -384,7 +384,7 @@ pub struct Rituals {
     pub milestones: bool,
     /// 节日彩蛋
     pub holidays: bool,
-    /// 生日（`MM-DD`），用于节日彩蛋；不填就不触发
+    /// 生日（公历 `MM-DD`，农历加 `lunar:` 或 `lunar-leap:` 前缀），用于节日彩蛋；不填就不触发
     pub birthday: Option<String>,
     /// 前一天没有触发收工卡片时，在早安卡片里补上昨日回顾
     pub recap_missed_wrap_up: bool,

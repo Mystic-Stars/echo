@@ -60,6 +60,7 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
     data.on_refresh_section(move |section| {
         let Some(ui) = weak.upgrade() else { return };
         match section {
+            0 => super::achievement::festival::refresh(&ui, &c),
             1 => refresh_listed(&ui, &c),
             2 => refresh_status(&ui, &c, &state),
             4 if ui.global::<DeveloperData>().get_enabled() => {
