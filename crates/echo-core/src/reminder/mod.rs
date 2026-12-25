@@ -135,6 +135,17 @@ pub struct ReminderState {
     pub snoozed: Vec<Snoozed>,
 }
 
+/// 当前是否处于免打扰：全屏 / 演示、系统专注、安静时段，或者用户不在场。
+/// 提醒调度和成就通知共用这一判定。
+pub fn dnd_blocked(cfg: &Config, now: i64, dnd: DndInput, active: bool, tz: &dyn TimeZone) -> bool {
+    let d = &cfg.dnd;
+    let minute = (daytime::local_secs_of_day(now, tz) / 60) as u32;
+    (d.when_fullscreen && (dnd.fullscreen || dnd.presentation))
+        || (d.follow_focus_assist && dnd.focus_assist)
+        || d.in_quiet_hours(minute)
+        || !active
+}
+
 /// `[after, day_start)`（本地时间，可跨午夜）内算「深夜」。
 fn in_late_window(secs_of_day: i64, after_secs: i64, day_start_secs: i64) -> bool {
     use std::cmp::Ordering::*;
@@ -313,10 +324,7 @@ impl ReminderState {
     ) -> Vec<Decision> {
         let dnd = &cfg.dnd;
         let minute = (daytime::local_secs_of_day(t.now, tz) / 60) as u32;
-        let blocked = (dnd.when_fullscreen && (t.dnd.fullscreen || t.dnd.presentation))
-            || (dnd.follow_focus_assist && t.dnd.focus_assist)
-            || dnd.in_quiet_hours(minute)
-            || !t.active;
+        let blocked = dnd_blocked(cfg, t.now, t.dnd, t.active, tz);
         let max_defer = i64::from(dnd.max_defer_minutes) * 60;
         // 切换时区或名单后，免打扰期间积压的提醒可能已经不适用。
         self.pending.retain(|p| {

@@ -177,6 +177,12 @@ impl Daemon {
     fn announce_achievement(&mut self, u: &Unlocked, now: i64) {
         let d = u.def;
         echo_core::log_info!("解锁成就 {}", d.id);
+        let active = self.rec.is_recording() && !self.rec.is_away() && !self.rec.is_paused();
+        if !achievements::should_announce(&self.config, now, crate::dnd::query(), active, &self.tz)
+        {
+            echo_core::log_info!("成就 {} 不弹通知（已关闭或免打扰），打开界面时庆祝", d.id);
+            return;
+        }
         let title = format!("解锁成就：{}", d.name);
         if self.config.rituals.milestones
             && MILESTONES.contains(&d.id)

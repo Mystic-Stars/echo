@@ -139,6 +139,18 @@ pub fn find(id: &str) -> Option<&'static AchievementDef> {
     ACHIEVEMENTS.iter().find(|a| a.id == id)
 }
 
+/// 解锁时是否弹通知：成就通知开着，并且当前不在免打扰 / 不在场 / 暂停记录。
+/// 不弹的时候成就仍然记进「待庆祝」，下次打开界面再播放庆祝动画。
+pub fn should_announce(
+    cfg: &crate::config::Config,
+    now: i64,
+    dnd: crate::reminder::DndInput,
+    active: bool,
+    tz: &dyn crate::daytime::TimeZone,
+) -> bool {
+    cfg.rituals.achievements && !crate::reminder::dnd_blocked(cfg, now, dnd, active, tz)
+}
+
 /// 刚刚解锁的成就（daemon 据此弹 Toast，UI 下次打开时播放庆祝动画）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Unlocked {

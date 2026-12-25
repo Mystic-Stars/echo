@@ -182,6 +182,18 @@ pub fn preview(key: &str, cfg: &Config, db: Option<&Db>, now: i64, tz: &dyn Time
                 ),
             )
         }
+        "achievement" => (
+            Preview {
+                card: false,
+                illustration: "bobo-celebrate",
+                title: "解锁成就：滚滚长江".into(),
+                body: "滚轮累计滚动 10 万格".into(),
+                buttons: vec!["去看看".into()],
+                ..Preview::default()
+            },
+            rit.achievements,
+            "攒到目标时发一条通知，下次打开界面时播放波波庆祝动画".into(),
+        ),
         "milestone" => {
             let mut a = CardArgs::new(CardKind::Milestone);
             a.achievement = Some("hundred_days".into());
@@ -316,6 +328,7 @@ mod tests {
             "recap",
             "weekly",
             "wrapup",
+            "achievement",
             "milestone",
             "fullscreen",
             "defer",
