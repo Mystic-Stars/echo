@@ -14,15 +14,16 @@ use windows_sys::Win32::UI::Shell::{
     SHQueryUserNotificationState,
 };
 
-pub fn query() -> DndInput {
+/// 查询失败返回 `None`（调用方决定按不打扰还是按可打扰处理）。
+pub fn query() -> Option<DndInput> {
     let mut state = 0;
     let hr = unsafe { SHQueryUserNotificationState(&mut state) };
     if hr < 0 {
-        return DndInput::default();
+        return None;
     }
-    DndInput {
+    Some(DndInput {
         fullscreen: matches!(state, QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_APP),
         presentation: state == QUNS_PRESENTATION_MODE,
         focus_assist: state == QUNS_QUIET_TIME,
-    }
+    })
 }

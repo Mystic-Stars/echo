@@ -274,3 +274,23 @@ fn announce_respects_switch_and_dnd() {
     cfg.dnd.follow_focus_assist = false;
     assert!(should_announce(&cfg, now, focus, true, &TZ));
 }
+
+#[test]
+fn evaluate_queues_pending_celebrations_atomically() {
+    let db = Db::open_in_memory().unwrap();
+    let now = local(datetime!(2026-12-11 10:00));
+    let unlocked = eval(&db, now);
+    assert!(!unlocked.is_empty());
+    let pending: Vec<&str> = pending_celebrations(db.conn())
+        .unwrap()
+        .iter()
+        .map(|d| d.id)
+        .collect();
+    assert_eq!(pending, ids(&unlocked));
+    // 再次评估不会重复追加
+    assert!(eval(&db, now + 60).is_empty());
+    assert_eq!(
+        pending_celebrations(db.conn()).unwrap().len(),
+        pending.len()
+    );
+}

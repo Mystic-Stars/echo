@@ -85,6 +85,15 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         });
     }
 
+    {
+        let weak = Rc::downgrade(&state);
+        crate::window::on_shown(move || {
+            if let Some(state) = weak.upgrade() {
+                state.start_celebrations();
+            }
+        });
+    }
+
     state.start_celebrations();
 }
 
@@ -161,8 +170,13 @@ impl State {
         }
     }
 
-    /// 启动时：有待庆祝的成就就弹出第一张。
+    /// 启动或重新显示窗口时：有待庆祝的成就就弹出第一张。
     fn start_celebrations(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        // 已经在庆祝（包括窗口只是被隐藏后再显示）就不重复加载
+        if ui.global::<AchievementData>().get_celebrate_visible() {
+            return;
+        }
         let pending = self
             .ctx
             .with_db(|db| achievements::pending_celebrations(db.conn()))

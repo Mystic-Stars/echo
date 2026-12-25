@@ -267,6 +267,11 @@ pub fn evaluate(db: &Db, now: i64, start: DayStart, tz: &dyn TimeZone) -> Result
     state.last_eval = now;
     let json = serde_json::to_string(&state).unwrap_or_default();
     db.meta_set(META_STATE, &json)?;
+    // 「待庆祝」和解锁在同一个事务里写入：写入失败就一起回滚，下次评估会重新解锁并补上庆祝。
+    if !unlocked.is_empty() {
+        let ids: Vec<&str> = unlocked.iter().map(|u| u.def.id).collect();
+        super::push_pending_celebrations(db, &ids)?;
+    }
     tx.commit()?;
     Ok(unlocked)
 }

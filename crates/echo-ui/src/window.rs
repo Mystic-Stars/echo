@@ -61,6 +61,7 @@ struct State {
     max_pressed: Cell<bool>,
     ui: RefCell<Option<slint::Weak<AppWindow>>>,
     on_setting_change: RefCell<Option<Rc<dyn Fn()>>>,
+    on_shown: RefCell<Option<Rc<dyn Fn()>>>,
 }
 
 thread_local! {
@@ -76,6 +77,7 @@ thread_local! {
         max_pressed: Cell::new(false),
         ui: RefCell::new(None),
         on_setting_change: RefCell::new(None),
+        on_shown: RefCell::new(None),
     };
 }
 
@@ -112,6 +114,11 @@ pub fn attributes_hook(p: Placement) -> impl Fn(WindowAttributes) -> WindowAttri
             .with_class_name(MAIN_CLASS_NAME)
             .with_position(PhysicalPosition::new(p.normal.x, p.normal.y))
     }
+}
+
+/// 窗口重新显示时调用（关闭窗口只是隐藏，从托盘或再次启动重新打开时会再次显示）。
+pub fn on_shown(f: impl Fn() + 'static) {
+    STATE.with(|s| *s.on_shown.borrow_mut() = Some(Rc::new(f)));
 }
 
 /// 窗口对象创建后调用：连接标题栏按钮；`on_setting_change` 在系统主题 / 动画设置变化时调用。
@@ -481,6 +488,11 @@ unsafe extern "system" fn subclass_proc(
             }
             // 别人把图标清空（Slint 没设置 icon 时）就忽略，保留资源里的图标
             WM_SETICON if lparam == 0 => return 0,
+            WM_SHOWWINDOW if wparam != 0 => {
+                if let Some(f) = STATE.with(|s| s.on_shown.borrow().clone()) {
+                    slint::Timer::single_shot(Duration::ZERO, move || f());
+                }
+            }
             WM_SETTINGCHANGE | WM_THEMECHANGED => {
                 if let Some(f) = STATE.with(|s| s.on_setting_change.borrow().clone()) {
                     slint::Timer::single_shot(Duration::from_millis(50), move || f());

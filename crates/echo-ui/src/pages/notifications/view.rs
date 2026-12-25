@@ -199,7 +199,7 @@ pub fn preview(key: &str, cfg: &Config, db: Option<&Db>, now: i64, tz: &dyn Time
             a.achievement = Some("hundred_days".into());
             (
                 card(&a, db, cfg, now, tz),
-                rit.milestones,
+                rit.milestones && rit.achievements,
                 "相处 100 天、365 天，累计按键 100 万次……这些日子会用卡片庆祝".into(),
             )
         }
@@ -342,5 +342,26 @@ mod tests {
         // 护眼默认关闭
         assert_eq!(preview("eye", &cfg, None, 0, &SystemTz).badge, "已关闭");
         assert!(!preview("weekly", &cfg, None, 0, &SystemTz).link.is_empty());
+    }
+
+    #[test]
+    fn milestone_preview_follows_achievements_switch() {
+        let now = 1_765_540_800;
+        let mut cfg = Config::default();
+        assert!(
+            preview("milestone", &cfg, None, now, &SystemTz)
+                .badge
+                .is_empty()
+        );
+        cfg.rituals.milestones = true;
+        cfg.rituals.achievements = false;
+        assert_eq!(
+            preview("milestone", &cfg, None, now, &SystemTz).badge,
+            "已关闭"
+        );
+        assert_eq!(
+            preview("achievement", &cfg, None, now, &SystemTz).badge,
+            "已关闭"
+        );
     }
 }
