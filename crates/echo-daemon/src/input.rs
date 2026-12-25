@@ -49,6 +49,8 @@ pub fn register(hwnd: HWND) -> bool {
 #[derive(Default)]
 pub struct InputTracker {
     keys: KeyState,
+    /// 被排除应用里按住的修饰键不参与后续应用的快捷键匹配。
+    excluded_modifiers: KeyState,
     wheel_acc: i32,
     last_pt: Option<POINT>,
     monitor: Option<(RECT, f64)>,
@@ -94,17 +96,23 @@ impl InputTracker {
         };
         if kb.Flags as u32 & RI_KEY_BREAK != 0 {
             self.keys.release(vk);
+            self.excluded_modifiers.release(vk);
             return;
         }
         if !self.keys.press(vk) {
             return; // 长按重复
         }
-        let combo = if keys::is_modifier(vk) {
-            None
+        let mods = if keys::is_modifier(vk) {
+            if rec.current_app().is_none() {
+                self.excluded_modifiers.press(vk);
+            }
+            0
+        } else if self.excluded_modifiers.any_down() {
+            0
         } else {
-            keys::match_shortcut(self.keys.modifiers(), vk)
+            self.keys.modifiers()
         };
-        rec.add_key(vk, combo, now, tz);
+        rec.add_key(vk, mods, now, tz);
     }
 
     fn on_mouse(&mut self, m: RAWMOUSE, rec: &mut Recorder, now: i64) {
@@ -193,6 +201,7 @@ impl InputTracker {
     /// 锁屏 / 睡眠 / 暂停时清空按下状态和光标位置。
     pub fn reset(&mut self) {
         self.keys.clear();
+        self.excluded_modifiers.clear();
         self.wheel_acc = 0;
         self.invalidate_monitors();
     }
@@ -206,6 +215,7 @@ impl InputTracker {
             if self.keys.is_down(vk) && unsafe { GetAsyncKeyState(vk as i32) } as u16 & 0x8000 == 0
             {
                 self.keys.release(vk);
+                self.excluded_modifiers.release(vk);
             }
         }
     }
@@ -235,6 +245,56 @@ fn move_mm(last: POINT, cursor: &CURSORINFO, m: &RAWMOUSE, dpi: impl FnOnce() ->
 mod tests {
     use super::*;
     use windows_sys::Win32::UI::WindowsAndMessaging::CURSOR_SHOWING;
+
+    #[test]
+    fn shortcut_raw_input_requires_a_fresh_trigger_in_a_recorded_app() {
+        use echo_core::daytime::{DayStart, FixedOffset};
+        let mut r = Recorder::new(DayStart::default());
+        r.set_shortcuts(&echo_core::shortcuts::defaults());
+        let mut tracker = InputTracker::default();
+        let mut send = |rec: &mut Recorder, vk, flags| {
+            tracker.on_key(
+                RAWKEYBOARD {
+                    VKey: vk,
+                    Flags: flags,
+                    ..Default::default()
+                },
+                rec,
+                101,
+                &FixedOffset(0),
+            );
+        };
+        let up = RI_KEY_BREAK as u16;
+        r.set_foreground(Some(1), 100);
+        send(&mut r, 0x12, 2); // 右 Alt
+        r.set_foreground(Some(2), 101);
+        send(&mut r, 9, 0);
+        send(&mut r, 9, 0); // 长按
+        send(&mut r, 9, up);
+        send(&mut r, 0x12, 2 | up);
+        send(&mut r, 0x5c, 2);
+        send(&mut r, 9, 0);
+        send(&mut r, 9, up);
+        send(&mut r, 0x44, 0);
+        send(&mut r, 0x44, up);
+        send(&mut r, 0x5c, 2 | up);
+        r.set_foreground(None, 101);
+        send(&mut r, 0x5b, 2);
+        send(&mut r, 9, 0);
+        send(&mut r, 9, up);
+        r.set_foreground(Some(2), 101);
+        send(&mut r, 0x44, 0); // 排除期间按下的 Win 不参与匹配
+        send(&mut r, 0x44, up);
+        send(&mut r, 0x5b, 2 | up);
+        send(&mut r, 0x11, 2);
+        send(&mut r, 0x10, 0);
+        send(&mut r, 0x43, 0);
+        let shortcuts = r.live_delta(102).shortcuts;
+        assert_eq!(shortcuts.len(), 4);
+        for name in ["Alt+Tab", "Win+Tab", "Win+D", "Ctrl+Shift+C"] {
+            assert!(shortcuts.iter().any(|sc| sc.combo == name && sc.count == 1));
+        }
+    }
 
     #[test]
     fn raw_motion_requires_a_hidden_stationary_cursor_and_relative_input() {

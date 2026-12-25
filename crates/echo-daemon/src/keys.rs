@@ -2,26 +2,18 @@
 //!
 //! 隐私红线：这里只判断「是否是一次新的按下」和「是否命中白名单组合」，不保存任何顺序。
 
-pub const MOD_CTRL: u8 = 1;
-pub const MOD_SHIFT: u8 = 2;
-pub const MOD_ALT: u8 = 4;
-pub const MOD_WIN: u8 = 8;
-
-const VK_TAB: u8 = 0x09;
+use echo_core::shortcuts::{MOD_ALT, MOD_CTRL, MOD_SHIFT, MOD_WIN};
 const VK_SHIFT: u16 = 0x10;
 const VK_CONTROL: u16 = 0x11;
 const VK_MENU: u16 = 0x12;
-const VK_ESCAPE: u8 = 0x1B;
 const VK_LWIN: u8 = 0x5B;
 const VK_RWIN: u8 = 0x5C;
-const VK_F4: u8 = 0x73;
 const VK_LSHIFT: u8 = 0xA0;
 const VK_RSHIFT: u8 = 0xA1;
 const VK_LCONTROL: u8 = 0xA2;
 const VK_RCONTROL: u8 = 0xA3;
 const VK_LMENU: u8 = 0xA4;
 const VK_RMENU: u8 = 0xA5;
-const VK_OEM_PERIOD: u8 = 0xBE;
 
 const RI_KEY_E0: u16 = 2;
 const RI_KEY_E1: u16 = 4;
@@ -103,61 +95,6 @@ impl KeyState {
     }
 }
 
-pub struct Shortcut {
-    pub mods: u8,
-    pub vk: u8,
-    pub name: &'static str,
-}
-
-const fn sc(mods: u8, vk: u8, name: &'static str) -> Shortcut {
-    Shortcut { mods, vk, name }
-}
-
-const C: u8 = MOD_CTRL;
-const CS: u8 = MOD_CTRL | MOD_SHIFT;
-
-/// 白名单快捷键（修饰键必须完全一致，例如 Ctrl+Shift+C 不算 Ctrl+C）。
-pub const SHORTCUTS: [Shortcut; 28] = [
-    sc(C, b'C', "Ctrl+C"),
-    sc(C, b'V', "Ctrl+V"),
-    sc(C, b'X', "Ctrl+X"),
-    sc(C, b'Z', "Ctrl+Z"),
-    sc(C, b'Y', "Ctrl+Y"),
-    sc(C, b'S', "Ctrl+S"),
-    sc(C, b'A', "Ctrl+A"),
-    sc(C, b'F', "Ctrl+F"),
-    sc(C, b'T', "Ctrl+T"),
-    sc(C, b'W', "Ctrl+W"),
-    sc(C, b'N', "Ctrl+N"),
-    sc(C, b'P', "Ctrl+P"),
-    sc(C, b'R', "Ctrl+R"),
-    sc(C, VK_TAB, "Ctrl+Tab"),
-    sc(CS, b'T', "Ctrl+Shift+T"),
-    sc(CS, b'Z', "Ctrl+Shift+Z"),
-    sc(CS, VK_ESCAPE, "Ctrl+Shift+Esc"),
-    sc(MOD_ALT, VK_TAB, "Alt+Tab"),
-    sc(MOD_ALT, VK_F4, "Alt+F4"),
-    sc(MOD_WIN, b'D', "Win+D"),
-    sc(MOD_WIN, b'E', "Win+E"),
-    sc(MOD_WIN, b'L', "Win+L"),
-    sc(MOD_WIN, b'V', "Win+V"),
-    sc(MOD_WIN, b'R', "Win+R"),
-    sc(MOD_WIN, b'I', "Win+I"),
-    sc(MOD_WIN, VK_TAB, "Win+Tab"),
-    sc(MOD_WIN | MOD_SHIFT, b'S', "Win+Shift+S"),
-    sc(MOD_WIN, VK_OEM_PERIOD, "Win+."),
-];
-
-pub const SHORTCUT_COUNT: usize = SHORTCUTS.len();
-
-/// 命中的白名单下标。
-pub fn match_shortcut(mods: u8, vk: u8) -> Option<usize> {
-    if mods == 0 {
-        return None;
-    }
-    SHORTCUTS.iter().position(|s| s.mods == mods && s.vk == vk)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -191,25 +128,14 @@ mod tests {
     }
 
     #[test]
-    fn shortcuts_need_exact_modifiers() {
+    fn both_sides_contribute_until_the_last_release() {
         let mut k = KeyState::default();
-        k.press(VK_LCONTROL);
-        assert_eq!(k.modifiers(), MOD_CTRL);
-        assert_eq!(
-            match_shortcut(k.modifiers(), b'C').map(|i| SHORTCUTS[i].name),
-            Some("Ctrl+C")
-        );
-        k.press(VK_RSHIFT);
-        assert_eq!(match_shortcut(k.modifiers(), b'C'), None);
-        assert_eq!(
-            match_shortcut(k.modifiers(), VK_ESCAPE).map(|i| SHORTCUTS[i].name),
-            Some("Ctrl+Shift+Esc")
-        );
-        assert_eq!(match_shortcut(0, b'C'), None);
-        assert!(is_modifier(VK_LWIN) && !is_modifier(b'C'));
-        // 名字不重复
-        for (i, a) in SHORTCUTS.iter().enumerate() {
-            assert!(SHORTCUTS[i + 1..].iter().all(|b| b.name != a.name));
+        for key in [VK_LWIN, VK_RWIN, VK_RMENU, VK_LCONTROL, VK_RSHIFT] {
+            k.press(key);
         }
+        k.release(VK_RWIN);
+        assert_eq!(k.modifiers(), MOD_WIN | MOD_ALT | MOD_CTRL | MOD_SHIFT);
+        k.release(VK_LWIN);
+        assert_eq!(k.modifiers(), MOD_ALT | MOD_CTRL | MOD_SHIFT);
     }
 }

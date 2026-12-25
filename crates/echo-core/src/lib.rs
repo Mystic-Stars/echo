@@ -19,6 +19,7 @@ pub mod notifications;
 pub mod paths;
 pub mod reminder;
 pub mod report;
+pub mod shortcuts;
 pub mod stats;
 pub mod update;
 

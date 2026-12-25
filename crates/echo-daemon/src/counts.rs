@@ -7,7 +7,7 @@ use echo_core::daytime::{self, DayStart, TimeZone};
 use echo_core::ipc::LiveDelta;
 use echo_core::model::{AppId, FlushBatch, InputCounts, InputMinute, KeyHourCount, ShortcutCount};
 
-use crate::keys::{SHORTCUT_COUNT, SHORTCUTS};
+use echo_core::shortcuts::Shortcut;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Button {
@@ -30,7 +30,7 @@ pub struct Counts {
     mm_carry: f64,
     keys: [u32; 256],
     hour: (i64, i64),
-    shortcuts: [u32; SHORTCUT_COUNT],
+    shortcuts: Vec<(Shortcut, u32)>,
     day: (i64, i64),
     day_key: String,
     day_start: DayStart,
@@ -43,11 +43,21 @@ impl Counts {
             mm_carry: 0.0,
             keys: [0; 256],
             hour: (0, 0),
-            shortcuts: [0; SHORTCUT_COUNT],
+            shortcuts: Vec::new(),
             day: (0, 0),
             day_key: String::new(),
             day_start,
         }
+    }
+
+    /// 必须按旧名称结算后才能替换名单，包括尚未成功落盘的增量。
+    pub fn set_shortcuts(&mut self, out: &mut FlushBatch, names: &[String]) {
+        self.roll_shortcuts(out);
+        self.shortcuts = names
+            .iter()
+            .filter_map(|name| Shortcut::parse(name))
+            .map(|sc| (sc, 0))
+            .collect();
     }
 
     pub fn add_key(
@@ -55,7 +65,7 @@ impl Counts {
         out: &mut FlushBatch,
         app: AppId,
         vk: u8,
-        combo: Option<usize>,
+        mods: u8,
         now: i64,
         tz: &dyn TimeZone,
     ) {
@@ -66,14 +76,19 @@ impl Counts {
             self.hour = (s, s + 3600);
         }
         self.keys[vk as usize] += 1;
-        if let Some(i) = combo.filter(|&i| i < SHORTCUT_COUNT) {
+        if mods != 0
+            && let Some(i) = self
+                .shortcuts
+                .iter()
+                .position(|(sc, _)| sc.mods == mods && sc.vk == vk)
+        {
             if !(self.day.0 <= now && now < self.day.1) {
                 self.roll_shortcuts(out);
                 let d = daytime::logical_day(now, self.day_start, tz);
                 self.day = daytime::day_range(d, self.day_start, tz);
                 self.day_key = daytime::day_key(d);
             }
-            self.shortcuts[i] += 1;
+            self.shortcuts[i].1 += 1;
         }
     }
 
@@ -138,11 +153,11 @@ impl Counts {
     }
 
     fn roll_shortcuts(&mut self, out: &mut FlushBatch) {
-        for (i, c) in self.shortcuts.iter_mut().enumerate() {
+        for (sc, c) in &mut self.shortcuts {
             if *c > 0 {
                 out.shortcuts.push(ShortcutCount {
                     day: self.day_key.clone(),
-                    combo: SHORTCUTS[i].name.to_string(),
+                    combo: sc.name.clone(),
                     count: *c as i64,
                 });
                 *c = 0;
@@ -179,7 +194,9 @@ impl Counts {
         self.bucket = None;
         self.mm_carry = 0.0;
         self.keys = [0; 256];
-        self.shortcuts = [0; SHORTCUT_COUNT];
+        for (_, count) in &mut self.shortcuts {
+            *count = 0;
+        }
     }
 
     /// 当前分钟桶属于哪个应用。
@@ -216,11 +233,11 @@ impl Counts {
                 count: c as i64,
             });
         }
-        for (i, &c) in self.shortcuts.iter().enumerate().filter(|(_, c)| **c > 0) {
+        for (sc, c) in self.shortcuts.iter().filter(|(_, c)| *c > 0) {
             d.shortcuts.push(ShortcutCount {
                 day: self.day_key.clone(),
-                combo: SHORTCUTS[i].name.to_string(),
-                count: c as i64,
+                combo: sc.name.clone(),
+                count: *c as i64,
             });
         }
     }

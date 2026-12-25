@@ -243,6 +243,9 @@ impl Daemon {
             }
         };
         let filter_changed = !self.config.record.same_app_filter(&next.record);
+        if self.config.record.shortcuts != next.record.shortcuts {
+            self.rec.set_shortcuts(&next.record.shortcuts);
+        }
         self.config = next;
         let fixed = self.config.record.time_zone().fixed;
         if fixed != self.tz.fixed {

@@ -283,10 +283,10 @@ impl Recorder {
 
     // ------------------------------------------------------------ 键鼠
 
-    pub fn add_key(&mut self, vk: u8, combo: Option<usize>, now: i64, tz: &dyn TimeZone) {
+    pub fn add_key(&mut self, vk: u8, mods: u8, now: i64, tz: &dyn TimeZone) {
         if let Some(app) = self.current_app() {
             self.counts
-                .add_key(&mut self.pending, app, vk, combo, now, tz);
+                .add_key(&mut self.pending, app, vk, mods, now, tz);
         }
     }
 
@@ -306,6 +306,10 @@ impl Recorder {
         if let Some(app) = self.current_app() {
             self.counts.add_mouse_mm(&mut self.pending, app, mm, now);
         }
+    }
+
+    pub fn set_shortcuts(&mut self, names: &[String]) {
+        self.counts.set_shortcuts(&mut self.pending, names);
     }
 
     pub fn set_day_start(&mut self, ds: DayStart) {
