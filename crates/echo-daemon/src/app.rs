@@ -83,11 +83,13 @@ pub struct Daemon {
 impl Daemon {
     pub fn new(hwnd: HWND, db: Db, config: Config, config_path: PathBuf) -> Self {
         let now = now_unix();
+        let mut rec = Recorder::new(config.day_start());
+        rec.set_shortcuts(&config.record.shortcuts);
         Daemon {
             hwnd,
             own_pid: std::process::id(),
             db,
-            rec: Recorder::new(config.day_start()),
+            rec,
             tz: daytime::ConfiguredTz {
                 system: Win32Tz::load(),
                 fixed: config.record.time_zone().fixed,

@@ -166,6 +166,9 @@ pub struct Record {
     pub idle_minutes: u32,
     /// 不记录的应用（exe 名，大小写不敏感，例如 `KeePass.exe`）
     pub excluded_apps: Vec<String>,
+    /// 完整快捷键白名单。缺省沿用默认组合，显式空列表表示不统计快捷键。
+    #[serde(deserialize_with = "crate::shortcuts::deserialize_list")]
+    pub shortcuts: Vec<String>,
     /// 两份名单独立保存。白名单为空时不记录任何应用。
     pub allowlist_enabled: bool,
     pub allowed_apps: Vec<String>,
@@ -179,6 +182,7 @@ impl Default for Record {
             idle_minutes: 5,
             utc_offset_minutes: None,
             excluded_apps: Vec::new(),
+            shortcuts: crate::shortcuts::defaults(),
             allowlist_enabled: false,
             allowed_apps: Vec::new(),
         }
@@ -386,7 +390,7 @@ pub struct Rituals {
     pub milestones: bool,
     /// 节日彩蛋
     pub holidays: bool,
-    /// 生日（`MM-DD`），用于节日彩蛋；不填就不触发
+    /// 生日（公历 `MM-DD`，农历加 `lunar:` 或 `lunar-leap:` 前缀），用于节日彩蛋；不填就不触发
     pub birthday: Option<String>,
     /// 前一天没有触发收工卡片时，在早安卡片里补上昨日回顾
     pub recap_missed_wrap_up: bool,

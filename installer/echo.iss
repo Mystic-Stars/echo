@@ -11,6 +11,7 @@
   #define AppVersion "0.0.0-dev"
 #endif
 
+#define DesktopFolder "{userdesktop}"
 #define AppName       "Echo"
 #define AppExe        "Echo.exe"
 #define DaemonExe     "EchoDaemon.exe"
@@ -102,7 +103,10 @@ Source: "THIRD-PARTY-NOTICES.txt";         DestDir: "{app}"; Flags: ignoreversio
 [Icons]
 ; 开始菜单快捷方式带 AUMID，Toast 通知依赖它
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Comment: "{cm:ShortcutComment}"; AppUserModelID: "{#AppAumid}"
-Name: "{autodesktop}\{#AppName}";  Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Comment: "{cm:ShortcutComment}"; Tasks: desktopicon
+Name: "{code:DesktopPath}\{#AppName}";  Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Comment: "{cm:ShortcutComment}"; Tasks: desktopicon
+
+[InstallDelete]
+Type: files; Name: "{code:DesktopPath}\{#AppName}.lnk"; Tasks: not desktopicon; Check: ExistingEchoShortcut
 
 [Registry]
 ; 开机自启：值为带引号的 daemon 完整路径（设置页读写同一个键）
@@ -129,6 +133,8 @@ Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Flags: nowait; Check: ShouldRe
 Filename: "{app}\{#DaemonExe}"; Parameters: "--quit"; Flags: runhidden waituntilterminated; RunOnceId: "QuitDaemon"
 
 [Code]
+#include "desktop.iss"
+
 var
   DeleteUserData: Boolean;
 

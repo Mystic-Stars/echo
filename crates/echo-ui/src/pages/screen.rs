@@ -8,6 +8,7 @@
 mod charts;
 mod data;
 mod detail;
+mod display;
 mod period;
 mod view;
 
@@ -31,7 +32,7 @@ use time::Date;
 
 use self::period::{Mode, Period};
 use crate::app::AppCtx;
-use crate::{AppWindow, Page, Router, ScreenAppRow, ScreenData, ScreenDetail};
+use crate::{AppWindow, Page, ScreenAppRow, ScreenData, ScreenDetail};
 
 mod convert;
 
@@ -46,8 +47,8 @@ struct ScreenState {
     seq: Cell<u64>,
     period: Cell<Period>,
     last_day: Cell<Date>,
-    timer: slint::Timer,
     busy: Cell<bool>,
+    editor: RefCell<Option<display::Editor>>,
     detail: Cell<Option<AppId>>,
     show_all: Cell<bool>,
     /// 保留上次查询结果，用于增量更新图表、展开应用表和查日历对应的日期。
@@ -70,8 +71,8 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         seq: Cell::new(0),
         period: Cell::new(Period::containing(Mode::Week, today(ctx))),
         last_day: Cell::new(today(ctx)),
-        timer: slint::Timer::default(),
         busy: Cell::new(false),
+        editor: RefCell::default(),
         detail: Cell::new(None),
         show_all: Cell::new(false),
         view: RefCell::default(),
@@ -118,6 +119,15 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         }
     });
     on!(on_open_app, |s, id| s.open_app(AppId::from(id)));
+    on!(on_edit_display, |s| s.edit_display());
+    on!(on_cancel_display, |s| s.cancel_display());
+    on!(on_save_display, |s| s.save_display());
+    on!(on_toggle_choice, |s, id| s
+        .update_editor(|e| e.toggle(id.into())));
+    on!(on_clear_choices, |s| s
+        .update_editor(|e| e.selected.clear()));
+    on!(on_filter_choices, |s, q| s
+        .update_editor(|e| e.filter = q.to_lowercase()));
     on!(on_close_app, |s| s.close_app());
     on!(on_toggle_all, |s| {
         s.show_all.set(!s.show_all.get());
@@ -131,31 +141,30 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
 
     let w = Rc::downgrade(&state);
     ctx.on_page_shown(move |page| {
+        if page != Page::Screen
+            && let Some(s) = w.upgrade()
+        {
+            s.cancel_display();
+        }
         if page == Page::Screen
             && let Some(s) = w.upgrade()
         {
             s.follow_today();
-            s.refresh();
+            s.refresh(false);
         }
     });
 
-    let w = Rc::downgrade(&state);
-    state.timer.start(
-        slint::TimerMode::Repeated,
-        std::time::Duration::from_secs(5),
-        move || {
-            if let Some(s) = w.upgrade()
+    super::live::subscribe(ui, ctx, Page::Screen, || {
+        STATE.with(|slot| {
+            if let Some(s) = slot.borrow().as_ref()
                 && !s.busy.get()
-                && let Some(ui) = s.ui.upgrade()
-                && ui.global::<Router>().get_current() == Page::Screen
-                && super::home::window_visible()
                 && s.period.get().contains(s.last_day.get())
             {
                 s.follow_today();
-                s.refresh();
+                s.refresh(true);
             }
-        },
-    );
+        });
+    });
 }
 
 fn today(ctx: &AppCtx) -> Date {
@@ -187,6 +196,7 @@ impl ScreenState {
 
     fn navigate(&self, p: Period) {
         let t = today(&self.ctx);
+        self.last_day.set(t);
         let p = if p.first > t {
             Period::containing(p.mode, t)
         } else {
@@ -197,7 +207,7 @@ impl ScreenState {
             self.show_all.set(false);
         }
         self.sync_header();
-        self.refresh();
+        self.refresh(false);
     }
 
     /// 头部（期间文字、能否往后翻）不用等查询。
@@ -212,10 +222,11 @@ impl ScreenState {
         d.set_can_next(p.next().first <= t);
     }
 
-    fn refresh(&self) {
+    fn refresh(&self, periodic: bool) {
         let seq = self.seq.get() + 1;
         self.seq.set(seq);
         let job = data::Job {
+            periodic,
             seq,
             period: self.period.get(),
             detail: self.detail.get(),
@@ -255,10 +266,11 @@ impl ScreenState {
             ..Default::default()
         });
         d.set_detail_open(true);
-        self.refresh();
+        self.refresh(false);
     }
 
     fn close_app(&self) {
+        self.cancel_display();
         self.detail.set(None);
         if let Some(ui) = self.ui.upgrade() {
             ui.global::<ScreenData>().set_detail_open(false);
@@ -307,6 +319,9 @@ impl ScreenState {
         let Some(ui) = self.ui.upgrade() else { return };
         let d = ui.global::<ScreenData>();
         self.busy.set(false);
+        if out.defer {
+            return;
+        }
         convert::apply_view(&d, &out.view, &self.view.borrow());
         self.view.replace(out.view);
         self.sync_rows();

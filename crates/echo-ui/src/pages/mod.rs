@@ -14,6 +14,7 @@ pub mod achievement;
 mod app_picker;
 pub mod home;
 pub mod keyboard;
+mod live;
 pub mod notifications;
 pub mod report;
 pub mod screen;

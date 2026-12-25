@@ -2,7 +2,7 @@
 
 import { Theme, Layout } from "../theme.slint";
 import {
-    Label, Icons, Divider, VDivider, Button, ButtonKind, IconButton, SegmentedControl,
+    Label, Icons, Tooltip, Divider, VDivider, Button, ButtonKind, IconButton, SegmentedControl,
     Card, Chip, TabularNumber, EntryCard
 } from "../components.slint";
 import { ScreenDayChart, ScreenStackedBars, ScreenLegend } from "../components/screen-charts.slint";
@@ -53,18 +53,25 @@ export component ScreenHeaderControls {
 
 component StatBlock {
     in property <ScreenStat> stat;
+    in property <bool> show-name-tip;
 
     VerticalLayout {
         alignment: center;
         spacing: 2px;
         Label { text: root.stat.label; style: Theme.caption; color: Theme.text-2; }
-        Label {
+        value := Label {
             text: root.stat.value;
             style: Layout.compact ? Theme.heading : Theme.title;
             font-weight: Theme.weight-semibold;
             overflow: elide;
         }
         Label { text: root.stat.sub; style: Theme.caption; color: Theme.text-2; overflow: elide; }
+    }
+    if root.show-name-tip: TouchArea {
+        y: value.y;
+        height: value.height;
+        mouse-cursor: default;
+        Tooltip { text: root.stat.value; active: parent.has-hover; }
     }
 }
 
@@ -118,7 +125,11 @@ export component ScreenSummary inherits Card {
         VDivider { }
         StatBlock {
             stat: ScreenData.stat-b;
-            width: Layout.compact ? 150px : 200px;
+            show-name-tip: true;
+            // 与左侧留白分享剩余宽度，长名称不挤压时长和环比。
+            min-width: Layout.compact ? 150px : 200px;
+            preferred-width: Layout.compact ? 150px : 200px;
+            horizontal-stretch: 3;
         }
     }
 }

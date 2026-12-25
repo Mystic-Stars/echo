@@ -145,6 +145,17 @@ pub fn app_label(conn: &Connection, id: AppId) -> Result<String> {
     }))
 }
 
+pub(crate) fn display_label(
+    conn: &Connection,
+    rules: &crate::app_display::DisplayRules,
+    id: AppId,
+) -> Result<String> {
+    match rules.alias(id) {
+        Some(name) => Ok(name.into()),
+        None => app_label(conn, id),
+    }
+}
+
 /// 区间内「最晚」的一次使用。
 pub fn latest_use(
     conn: &Connection,
@@ -184,10 +195,11 @@ pub fn build_report(
     let summary = stats::period_summary(conn, first, last, last, start, tz)?;
     let range = summary.range;
     let input = stats::input_totals(conn, range)?;
-    let top_apps: Vec<AppShare> = summary.apps.iter().take(3).copied().collect();
+    let rules = crate::app_display::DisplayRules::read(conn)?;
+    let top_apps: Vec<AppShare> = rules.shares(&summary.apps).into_iter().take(3).collect();
     let top_app_names = top_apps
         .iter()
-        .map(|a| app_label(conn, a.app_id))
+        .map(|a| display_label(conn, &rules, a.app_id))
         .collect::<Result<Vec<_>>>()?;
     let busiest_day = summary
         .daily

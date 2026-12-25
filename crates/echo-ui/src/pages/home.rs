@@ -1,6 +1,6 @@
 //! 主页（DESIGN.md 11.1）：问候、今日屏幕时间 + 时间色带、三张统计卡、最常用应用、本周。
 //!
-//! 数据流：进入主页时、以及窗口可见且主页在前台时每 5 秒，向后台线程（[`data::Worker`]）发一次刷新；
+//! 数据流：进入主页时、以及窗口可见且主页在前台时按输入变化或秒钟，向后台线程（[`data::Worker`]）发一次刷新；
 //! 它用只读数据库查今日汇总，再通过管道向 daemon 要未落盘的增量并合并，整理成 [`view::HomeView`]，
 //! 用 `slint::invoke_from_event_loop` 交回界面线程写入 `HomeData`。daemon 没运行时静默忽略。
 
@@ -12,19 +12,13 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::mpsc;
-use std::time::Duration;
 
 use echo_core::convert::lines::TimeOfDay;
 use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
-use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindowVisible};
 
 use super::sync_model;
 use crate::app::AppCtx;
 use crate::{AppWindow, BoboPose, HomeAppRow, HomeData, HomeWeekDay, Page, Router};
-
-const REFRESH_INTERVAL: Duration = Duration::from_secs(5);
-/// 点「启动」后等 daemon 建好管道再刷新
-const DAEMON_START_WAIT: Duration = Duration::from_millis(1500);
 
 struct HomeState {
     ui: slint::Weak<AppWindow>,
@@ -40,7 +34,7 @@ struct HomeState {
     ticks: Rc<VecModel<slint::SharedString>>,
     apps: Rc<VecModel<HomeAppRow>>,
     week: Rc<VecModel<HomeWeekDay>>,
-    timer: slint::Timer,
+    pending_report: Cell<bool>,
 }
 
 thread_local! {
@@ -61,7 +55,7 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         ticks: Rc::new(VecModel::default()),
         apps: Rc::new(VecModel::default()),
         week: Rc::new(VecModel::default()),
-        timer: slint::Timer::default(),
+        pending_report: Cell::new(false),
     });
     STATE.with(|s| *s.borrow_mut() = Some(state.clone()));
 
@@ -106,22 +100,24 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         });
     }
 
-    let weak = Rc::downgrade(&state);
-    state
-        .timer
-        .start(slint::TimerMode::Repeated, REFRESH_INTERVAL, move || {
-            if let Some(state) = weak.upgrade()
-                && state.should_auto_refresh()
-            {
+    super::live::subscribe(ui, ctx, Page::Home, || {
+        STATE.with(|slot| {
+            if let Some(state) = slot.borrow().as_ref() {
                 state.refresh(false);
             }
         });
+    });
 }
 
 use crate::clock::now_unix;
 
 /// 设了 `ECHO_NO_DAEMON`（演示数据、截图脚本）时不自动启动后台记录程序。
 fn auto_start_allowed() -> bool {
+    // 离屏截图只读现有统计，不启动后台，不向演示库追加这台机器的活动。
+    #[cfg(debug_assertions)]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(crate::snapshot::FLAG)) {
+        return false;
+    }
     std::env::var_os("ECHO_NO_DAEMON").is_none_or(|v| v.is_empty())
         && std::env::current_exe().is_ok_and(|exe| exe.with_file_name("EchoDaemon.exe").exists())
 }
@@ -138,25 +134,12 @@ fn pose(tod: TimeOfDay) -> BoboPose {
     }
 }
 
-/// 主窗口可见且没有最小化。
-pub(super) fn window_visible() -> bool {
-    match crate::window::hwnd() {
-        // SAFETY: 只读窗口状态，句柄失效时返回 0
-        Some(hwnd) => unsafe { IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 },
-        None => false,
-    }
-}
-
 impl HomeState {
-    fn should_auto_refresh(&self) -> bool {
-        let Some(ui) = self.ui.upgrade() else {
-            return false;
-        };
-        ui.global::<Router>().get_current() == Page::Home && window_visible()
-    }
-
     fn refresh(&self, refresh_report: bool) {
-        if self.busy.get() && !refresh_report {
+        if self.busy.get() {
+            if refresh_report {
+                self.pending_report.set(true);
+            }
             return;
         }
         let job = data::Job {
@@ -182,12 +165,6 @@ impl HomeState {
             Ok(_) => {
                 echo_core::log_info!("主页：已启动 EchoDaemon.exe");
                 ui.global::<HomeData>().set_daemon_starting(true);
-                let weak = Rc::downgrade(self);
-                slint::Timer::single_shot(DAEMON_START_WAIT, move || {
-                    if let Some(state) = weak.upgrade() {
-                        state.refresh(false);
-                    }
-                });
             }
             Err(e) => echo_core::log_error!("主页：启动 EchoDaemon.exe 失败：{e}"),
         }
@@ -204,6 +181,15 @@ impl HomeState {
                     icons.insert(id, Image::from_rgba8(buf));
                 }
             }
+        }
+        if self.pending_report.replace(false) {
+            if ui.global::<Router>().get_current() == Page::Home {
+                self.refresh(true);
+            }
+            return;
+        }
+        if out.defer {
+            return;
         }
         let v = out.view;
         let d = ui.global::<HomeData>();

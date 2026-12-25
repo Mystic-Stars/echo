@@ -27,7 +27,28 @@ export struct ScreenDetail {
     hourly: [ScreenSimpleBar],
 }
 
+export struct DisplayChoice {
+    id: int,
+    name: string,
+    path: string,
+    selected: bool,
+}
+
 export global ScreenData {
+    in-out property <bool> editing;
+    in-out property <string> original-name;
+    in-out property <string> original-path;
+    in-out property <string> display-alias;
+    in-out property <string> display-error;
+    in-out property <int> selected-count;
+    in-out property <[DisplayChoice]> choices;
+    callback edit-display();
+    callback cancel-display();
+    callback save-display();
+    callback filter-choices(string);
+    callback toggle-choice(int);
+    callback clear-choices();
+
     /// 第一次查询回来之前为 true（不显示空状态，避免闪一下）
     in-out property <bool> loading: true;
 

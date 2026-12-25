@@ -25,6 +25,8 @@ pub struct Recorder {
     fg_app: Option<AppId>,
     presence_start: Option<i64>,
     focus: Option<(AppId, i64)>,
+    // 系统时间回拨后，不能把已经分配过的秒再次分给新前台。
+    focus_floor: i64,
 }
 
 impl Recorder {
@@ -49,6 +51,7 @@ impl Recorder {
             fg_app: None,
             presence_start: None,
             focus: None,
+            focus_floor: i64::MIN,
         }
     }
 
@@ -205,6 +208,7 @@ impl Recorder {
         let want = if active { self.fg_app } else { None };
         if self.current_app() != want {
             if let Some((app, s)) = self.focus.take() {
+                self.focus_floor = self.focus_floor.max(t).max(s);
                 if active && t > s {
                     self.tentative.push(FocusSpan {
                         app_id: app,
@@ -215,7 +219,7 @@ impl Recorder {
                     self.push_focus(app, s, t);
                 }
             }
-            self.focus = want.map(|a| (a, t));
+            self.focus = want.map(|a| (a, t.max(self.focus_floor)));
         }
     }
 
@@ -279,10 +283,10 @@ impl Recorder {
 
     // ------------------------------------------------------------ 键鼠
 
-    pub fn add_key(&mut self, vk: u8, combo: Option<usize>, now: i64, tz: &dyn TimeZone) {
+    pub fn add_key(&mut self, vk: u8, mods: u8, now: i64, tz: &dyn TimeZone) {
         if let Some(app) = self.current_app() {
             self.counts
-                .add_key(&mut self.pending, app, vk, combo, now, tz);
+                .add_key(&mut self.pending, app, vk, mods, now, tz);
         }
     }
 
@@ -304,6 +308,10 @@ impl Recorder {
         }
     }
 
+    pub fn set_shortcuts(&mut self, names: &[String]) {
+        self.counts.set_shortcuts(&mut self.pending, names);
+    }
+
     pub fn set_day_start(&mut self, ds: DayStart) {
         self.counts.set_day_start(&mut self.pending, ds);
     }
@@ -322,6 +330,7 @@ impl Recorder {
         self.tentative.clear();
         self.confirmed = i64::MIN;
         self.focus = None;
+        self.focus_floor = i64::MIN;
         self.fg_app = None;
         if self.presence_start.is_some() {
             self.presence_start = Some(now);

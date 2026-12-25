@@ -91,9 +91,6 @@ pub struct KeyboardView {
     pub mouse: MouseView,
 }
 
-/// 快捷键排行最多显示几条
-pub const SHORTCUT_ROWS: usize = 6;
-
 fn md(d: Date) -> String {
     format!("{}月{}日", u8::from(d.month()), d.day())
 }
@@ -210,9 +207,13 @@ pub fn build(
         .shortcuts
         .iter()
         .filter(|(_, n)| *n > 0)
-        .take(SHORTCUT_ROWS)
         .map(|(combo, n)| ShortcutView {
-            keys: combo.split('+').map(str::to_string).collect(),
+            // 较长的组合用单个键帽，避免窄卡片内挤压次数和横条。
+            keys: if combo.len() > 12 || combo.matches('+').count() > 2 {
+                vec![combo.clone()]
+            } else {
+                combo.split('+').map(str::to_string).collect()
+            },
             count: convert::format_count(*n),
             value: (*n as f64 / top_shortcut as f64) as f32,
         })
@@ -257,7 +258,8 @@ pub fn build(
 
     let total_keys = s.total_keys;
     KeyboardView {
-        has_data: total_keys > 0
+        has_data: s.shortcuts.iter().any(|(_, n)| *n > 0)
+            || total_keys > 0
             || key_total > 0
             || m.clicks() > 0
             || m.scroll > 0

@@ -1,7 +1,7 @@
 // 设置页「通用 → 生日」（节日彩蛋用）：月份下拉 + 日期选择（7 列小网格弹层）+ 清除。
 //
 // 数据在 `BirthdayData`（Rust：src/pages/achievement/festival.rs）。月、日都选好才写进 config 的
-// `rituals.birthday`（`MM-DD`）；清除后不再触发生日彩蛋。
+// `rituals.birthday`；清除后不再触发生日彩蛋。
 
 import { Theme } from "../theme.slint";
 import { Label, Icon, FocusRing, KeyboardFocus } from "basics.slint";
@@ -10,6 +10,9 @@ import { Button, ButtonKind } from "button.slint";
 import { Dropdown } from "dropdown.slint";
 
 export global BirthdayData {
+    in-out property <int> calendar;
+    in property <string> preview;
+    in property <bool> failed;
     /// 月份下拉的序号 0–11；-1 表示未设置
     in-out property <int> month-index: -1;
     /// 1–31；0 表示未设置
@@ -17,7 +20,7 @@ export global BirthdayData {
     /// 当前月份最多几天（2 月按 29 天）
     in-out property <int> max-day: 31;
     /// 月、日变化（任一为 0 表示还没选完）
-    callback changed(month: int, day: int);
+    callback changed(calendar: int, month: int, day: int);
     callback clear();
 }
 
@@ -129,7 +132,7 @@ component DayPicker {
     }
 }
 
-/// 设置行右侧的控件组：月 + 日 + 「清除」。
+/// 设置行右侧的控件组：历法 + 月 + 日 + 「清除」。
 export component BirthdayPicker {
     property <[string]> months: [
         "1 月", "2 月", "3 月", "4 月", "5 月", "6 月",
@@ -146,17 +149,27 @@ export component BirthdayPicker {
             clicked => { BirthdayData.clear(); }
         }
         Dropdown {
+            width: 112px;
+            accessible-label: "生日历法";
+            items: ["公历", "农历", "农历闰月"];
+            current-index <=> BirthdayData.calendar;
+            selected(i) => { BirthdayData.changed(i, BirthdayData.month-index + 1, BirthdayData.day); }
+        }
+        Dropdown {
             width: 96px;
             accessible-label: "月";
             placeholder: "月";
-            items: root.months;
+            items: BirthdayData.calendar == 0 ? root.months : [
+                "正月", "二月", "三月", "四月", "五月", "六月",
+                "七月", "八月", "九月", "十月", "冬月", "腊月"
+            ];
             current-index <=> BirthdayData.month-index;
-            selected(i) => { BirthdayData.changed(i + 1, BirthdayData.day); }
+            selected(i) => { BirthdayData.changed(BirthdayData.calendar, i + 1, BirthdayData.day); }
         }
         DayPicker {
             value: BirthdayData.day;
             max-day: BirthdayData.max-day;
-            selected(d) => { BirthdayData.changed(BirthdayData.month-index + 1, d); }
+            selected(d) => { BirthdayData.changed(BirthdayData.calendar, BirthdayData.month-index + 1, d); }
         }
     }
 }

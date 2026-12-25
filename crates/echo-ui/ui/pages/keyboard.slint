@@ -5,7 +5,7 @@
 
 import { Theme, Layout } from "../theme.slint";
 import {
-    ScrollView, PageHeader, EmptyState, Card, Label, Icon, Icons, VDivider, SegmentedControl, TabularNumber
+    Button, ButtonKind, ScrollView, PageHeader, EmptyState, Card, Label, Icon, Icons, VDivider, SegmentedControl, TabularNumber
 } from "../components.slint";
 import { KeyboardKey, KeyboardHeatmap, KeyboardHeatLegend } from "../components/keyboard-heatmap.slint";
 import { KeyboardShortcut, KeyboardHour, ShortcutRow, HourBars, MouseStat } from "../components/keyboard-charts.slint";
@@ -45,21 +45,56 @@ export global KeyboardData {
     in-out property <string> distance-unit: "m";
     in-out property <string> distance-line;
 
+    in-out property <[string]> allowlist;
+    callback edit-shortcut(string, string) -> string;
     callback period-changed(int);
+}
+
+component ShortcutPager inherits HorizontalLayout {
+    in property <int> count;
+    in-out property <int> offset;
+    spacing: Theme.space-8;
+    Label {
+        text: (root.offset + 1) + "–" + min(root.count, root.offset + 6) + " / " + root.count;
+        color: Theme.text-2;
+        style: Theme.caption;
+        horizontal-stretch: 1;
+    }
+    Button {
+        text: "上一页";
+        kind: ButtonKind.text;
+        enabled: root.offset > 0;
+        clicked => { root.offset = max(0, root.offset - 6); }
+    }
+    Button {
+        text: "下一页";
+        kind: ButtonKind.text;
+        enabled: root.offset + 6 < root.count;
+        clicked => { root.offset += 6; }
+    }
 }
 
 component ShortcutsCard inherits Card {
     in property <float> grow;
 
+    property <int> offset;
+    property <int> size: KeyboardData.shortcuts.length;
+    changed size => { if (root.offset >= root.size) { root.offset = 0; } }
     title: "常用快捷键";
+    action-text: root.offset > 0 ? "回到前六" : "";
+    action-clicked => { root.offset = 0; }
     flat: true;
     spacing: Theme.space-8;
     horizontal-stretch: 1;
     preferred-width: 0px;
 
-    for row in KeyboardData.shortcuts: ShortcutRow {
-        shortcut: row;
+    for i in min(6, max(0, root.size - root.offset)): ShortcutRow {
+        shortcut: KeyboardData.shortcuts[root.offset + i];
         grow: root.grow;
+    }
+    if root.size > 6: ShortcutPager {
+        count: root.size;
+        offset <=> root.offset;
     }
     if KeyboardData.shortcuts.length == 0: Label {
         text: "这段时间还没用过常见的快捷键";
@@ -69,6 +104,87 @@ component ShortcutsCard inherits Card {
         horizontal-alignment: center;
     }
     Rectangle { vertical-stretch: 1; }
+}
+
+component ShortcutSettings inherits Card {
+    property <bool> expanded;
+    property <string> error;
+    property <int> offset;
+    property <int> size: KeyboardData.allowlist.length;
+    title: "快捷键白名单 · " + root.size + " 项";
+    flat: true;
+    action-text: root.expanded ? "收起" : "管理";
+    action-clicked => { root.expanded = !root.expanded; }
+    Label {
+        text: "只统计名单中的组合。系统快捷键和管理员窗口的按键可能漏记。";
+        style: Theme.caption;
+        color: Theme.text-2;
+    }
+    if root.expanded: VerticalLayout {
+        spacing: Theme.space-8;
+        Label {
+            text: "手动输入组合名称，如 Alt+S、Ctrl+Shift+F。移除或恢复默认都保留历史次数。";
+            style: Theme.caption;
+            color: Theme.text-2;
+        }
+        HorizontalLayout {
+            spacing: Theme.space-8;
+            Rectangle {
+                horizontal-stretch: 1;
+                height: Theme.control-height;
+                background: Theme.surface-2;
+                border-radius: Theme.radius-sm;
+                border-color: entry.has-focus ? Theme.accent : Theme.border-strong;
+                border-width: 1px;
+                entry := TextInput {
+                    x: Theme.space-8;
+                    width: parent.width - 2 * Theme.space-8;
+                    height: 100%;
+                    single-line: true;
+                    color: Theme.text;
+                    font-size: Theme.body.size;
+                    vertical-alignment: center;
+                    accessible-label: "快捷键名称";
+                    edited => { root.error = ""; }
+                    accepted => { add.clicked(); }
+                }
+                if entry.text == "": Label {
+                    x: Theme.space-8;
+                    text: "例如 Alt+S";
+                    color: Theme.text-3;
+                }
+            }
+            add := Button {
+                text: "添加";
+                enabled: entry.text != "";
+                clicked => {
+                    root.error = KeyboardData.edit-shortcut("add", entry.text);
+                    if (root.error == "") { entry.text = ""; root.offset = 0; }
+                }
+            }
+            Button {
+                text: "恢复默认";
+                kind: ButtonKind.text;
+                clicked => {
+                    root.error = KeyboardData.edit-shortcut("restore", "");
+                    root.offset = 0;
+                }
+            }
+        }
+        if root.error != "": Label { text: root.error; color: Theme.danger; style: Theme.caption; }
+        for i in min(6, max(0, root.size - root.offset)): HorizontalLayout {
+            Label { text: KeyboardData.allowlist[root.offset + i]; horizontal-stretch: 1; }
+            Button {
+                text: "移除";
+                kind: ButtonKind.text;
+                clicked => {
+                    root.error = KeyboardData.edit-shortcut("remove", KeyboardData.allowlist[root.offset + i]);
+                    if (root.offset >= root.size) { root.offset = max(0, root.offset - 6); }
+                }
+            }
+        }
+        if root.size > 6: ShortcutPager { count: root.size; offset <=> root.offset; }
+    }
 }
 
 component HoursCard inherits Card {
@@ -220,6 +336,8 @@ export component KeyboardPage {
         }
         if root.show-data && Layout.compact: ShortcutsCard { grow: root.grow; }
         if root.show-data && Layout.compact: HoursCard { grow: root.grow; }
+
+        ShortcutSettings { }
 
         if root.show-data: Card {
             title: "鼠标";

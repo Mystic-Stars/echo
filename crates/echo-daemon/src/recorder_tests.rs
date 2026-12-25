@@ -5,7 +5,9 @@ use echo_core::model::InputCounts;
 const TZ: FixedOffset = FixedOffset(8 * 3600);
 
 fn rec() -> Recorder {
-    Recorder::new(DayStart::default())
+    let mut r = Recorder::new(DayStart::default());
+    r.set_shortcuts(&echo_core::shortcuts::defaults());
+    r
 }
 
 fn focus(app_id: AppId, s: i64, e: i64) -> FocusSpan {
@@ -92,12 +94,12 @@ fn lock_and_pause_stop_everything() {
     // 锁屏期间的活动和前台变化都不记录
     assert!(!r.activity(310));
     r.set_foreground(Some(2), 320);
-    r.add_key(0x41, None, 330, &TZ);
+    r.add_key(0x41, 0, 330, &TZ);
     r.set_locked(false, 400);
     assert_eq!(r.current_app(), None);
     r.set_foreground(Some(2), 400);
     r.set_paused(true, 450);
-    r.add_key(0x41, None, 460, &TZ);
+    r.add_key(0x41, 0, 460, &TZ);
     r.set_paused(false, 500);
     assert_eq!(r.current_app(), None);
     r.set_foreground(Some(2), 500);
@@ -123,7 +125,7 @@ fn lock_and_pause_stop_everything() {
 fn excluded_app_records_nothing() {
     let mut r = rec();
     r.set_foreground(None, 100);
-    r.add_key(0x41, Some(0), 110, &TZ);
+    r.add_key(b'C', echo_core::shortcuts::MOD_CTRL, 110, &TZ);
     r.add_click(Button::Left, 110);
     r.add_mouse_mm(50.0, 110);
     r.prepare_flush(200, 200);
@@ -138,12 +140,12 @@ fn input_buckets_by_minute_app_hour_and_day() {
     let mut r = rec();
     let t0 = 1_765_500_000; // 整分钟（能被 60 整除）
     r.set_foreground(Some(1), t0);
-    r.add_key(0x41, None, t0 + 1, &TZ);
-    r.add_key(0x41, Some(0), t0 + 2, &TZ);
+    r.add_key(0x41, 0, t0 + 1, &TZ);
+    r.add_key(b'C', echo_core::shortcuts::MOD_CTRL, t0 + 2, &TZ);
     r.add_click(Button::Left, t0 + 3);
     r.add_scroll(2, t0 + 4);
     r.add_mouse_mm(10.6, t0 + 5);
-    r.add_key(0x42, None, t0 + 61, &TZ);
+    r.add_key(0x42, 0, t0 + 61, &TZ);
     r.add_mouse_mm(0.6, t0 + 62);
     // 直播增量里有桶里的数据
     let d = r.live_delta(t0 + 63);
@@ -191,7 +193,7 @@ fn reset_data_drops_everything_and_forgets_app() {
     let mut r = rec();
     let t0 = 1_765_500_000;
     r.set_foreground(Some(7), t0);
-    r.add_key(0x41, Some(0), t0 + 1, &TZ);
+    r.add_key(b'C', echo_core::shortcuts::MOD_CTRL, t0 + 1, &TZ);
     r.set_foreground(Some(8), t0 + 30);
     r.push_event(SysEventKind::Lock, t0 + 31);
     r.reset_data(t0 + 40);
@@ -315,7 +317,7 @@ fn display_lock_and_pause_must_all_clear_before_counting() {
     r.set_display_off(false, 80);
     r.set_locked(false, 90);
     r.set_foreground(Some(2), 100);
-    r.add_key(65, None, 105, &TZ);
+    r.add_key(65, 0, 105, &TZ);
     r.set_paused(false, 110);
     assert_eq!(r.current_app(), None);
     r.set_foreground(Some(3), 120);
@@ -346,4 +348,98 @@ fn same_app_windows_and_simultaneous_switches_never_double_count() {
     r.set_foreground(Some(3), 50);
     r.prepare_flush(60, 60);
     assert_eq!(r.pending().focus, vec![focus(1, 0, 40), focus(3, 40, 60)]);
+}
+
+#[test]
+fn clock_rollback_cannot_reassign_seconds_after_flush_or_switch() {
+    let mut r = rec();
+    r.set_foreground(Some(1), 100);
+    r.prepare_flush(160, 160);
+    r.clear_pending();
+    r.set_foreground(Some(2), 150);
+    r.set_foreground(Some(3), 170);
+    r.set_foreground(None, 165);
+    r.set_foreground(Some(4), 166);
+    assert_eq!(
+        r.live_delta(180).focus,
+        vec![focus(2, 160, 170), focus(4, 170, 180)]
+    );
+}
+
+#[test]
+fn database_and_live_focus_partition_each_day_across_flushes() {
+    use echo_core::{
+        Db, daytime,
+        model::{NewApp, TimeRange},
+        stats,
+    };
+
+    for ds in [
+        DayStart::new(0, 0),
+        DayStart::new(4, 0),
+        DayStart::new(4, 30),
+    ] {
+        let mut db = Db::open_in_memory().unwrap();
+        let app = |name: &str| {
+            db.ensure_app(
+                &NewApp {
+                    exe_path: format!("C:\\{name}"),
+                    exe_name: name.into(),
+                    display_name: None,
+                    icon: None,
+                },
+                0,
+            )
+            .unwrap()
+        };
+        let chat = app("WeChat.exe");
+        let editor = app("editor.exe");
+        let day = daytime::logical_day(1_765_500_000, ds, &TZ);
+        let (start, end) = daytime::day_range(day, ds, &TZ);
+        let previous = TimeRange::new(start - 86400, start);
+        let today = TimeRange::new(start, end);
+        let mut r = Recorder::new(ds);
+        r.set_foreground(Some(chat), start - 20);
+        r.set_foreground(Some(editor), start - 10);
+        r.set_foreground(None, start + 10);
+        r.set_foreground(Some(editor), start + 12);
+        for cut in [start - 15, start, start + 20, start + 25] {
+            r.confirm(cut);
+            r.prepare_flush(cut, start + 25);
+            db.write_batch(r.pending()).unwrap();
+            r.clear_pending();
+            let d = r.live_delta(start + 25);
+            assert_eq!(d, r.live_delta(start + 25));
+            for (range, expected) in [(previous, 20), (today, 23)] {
+                assert_eq!(
+                    stats::screen_secs(db.conn(), range).unwrap() + d.focus_secs_in(range),
+                    expected
+                );
+            }
+        }
+        let usage = stats::app_usage(db.conn(), today).unwrap();
+        assert_eq!(usage.len(), 1);
+        assert_eq!(usage[0].app_id, editor);
+    }
+}
+
+#[test]
+fn shortcut_reload_keeps_live_and_pending_counts_under_original_names() {
+    use echo_core::shortcuts::MOD_ALT;
+    let mut r = rec();
+    r.set_foreground(Some(1), 100);
+    r.set_shortcuts(&["Alt+X".into()]);
+    r.add_key(b'X', MOD_ALT, 101, &TZ);
+    r.set_shortcuts(&["Alt+A".into()]);
+    r.add_key(b'X', MOD_ALT, 102, &TZ);
+    r.add_key(b'A', MOD_ALT, 103, &TZ);
+    let live = r.live_delta(104).shortcuts;
+    assert_eq!(live.len(), 2);
+    assert_eq!(live[0].combo, "Alt+X");
+    assert_eq!(live[1].combo, "Alt+A");
+    assert!(live.iter().all(|s| s.count == 1));
+    r.set_shortcuts(&[]);
+    r.add_key(b'A', MOD_ALT, 105, &TZ);
+    r.prepare_flush(106, 106);
+    assert_eq!(r.pending().shortcuts, live);
 }
