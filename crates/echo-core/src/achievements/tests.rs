@@ -294,3 +294,30 @@ fn evaluate_queues_pending_celebrations_atomically() {
         pending.len()
     );
 }
+
+#[test]
+fn failed_queue_write_rolls_back_unlock_and_cursor_then_retries_once() {
+    let db = Db::open_in_memory().unwrap();
+    let now = local(datetime!(2026-12-11 10:00));
+    db.conn()
+        .execute_batch(
+            "CREATE TRIGGER fail_queue BEFORE INSERT ON meta
+         WHEN NEW.key = 'achievements.celebrate'
+         BEGIN SELECT RAISE(ABORT, 'queue failed'); END;",
+        )
+        .unwrap();
+    assert!(evaluate(&db, now, DayStart::default(), &TZ).is_err());
+    assert!(db.meta_get(eval::META_STATE).unwrap().is_none());
+    assert!(pending_celebrations(db.conn()).unwrap().is_empty());
+    assert!(
+        list_with_progress(db.conn())
+            .unwrap()
+            .iter()
+            .all(|a| !a.is_unlocked())
+    );
+    db.conn().execute_batch("DROP TRIGGER fail_queue").unwrap();
+    let first = eval(&db, now + 60);
+    assert!(ids(&first).contains(&"first_echo"));
+    assert!(eval(&db, now + 120).is_empty());
+    assert_eq!(pending_celebrations(db.conn()).unwrap().len(), first.len());
+}

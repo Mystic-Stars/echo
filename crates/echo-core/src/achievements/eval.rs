@@ -203,12 +203,12 @@ impl Ctx<'_> {
 /// daemon 每次落盘后调用（约 60 秒一次）。`start` 是用户设置的一天起点。
 pub fn evaluate(db: &Db, now: i64, start: DayStart, tz: &dyn TimeZone) -> Result<Vec<Unlocked>> {
     let conn = db.conn();
+    let tx = conn.unchecked_transaction()?;
     let mut state = load_state(db)?;
     let mut existing = Vec::with_capacity(ACHIEVEMENTS.len());
     for def in ACHIEVEMENTS {
         existing.push(read_row(conn, def.id)?.unwrap_or((0, None)));
     }
-    let tx = conn.unchecked_transaction()?;
 
     // 键鼠累计：推进游标，再临时加上未封口的部分
     let sealed = daytime::minute_floor(now) - SEAL_LAG_SECS;

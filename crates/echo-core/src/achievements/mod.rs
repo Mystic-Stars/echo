@@ -8,7 +8,7 @@ mod celebrate;
 mod eval;
 
 pub use celebrate::{
-    META_CELEBRATE, clear_pending_celebrations, pending_celebrations, push_pending_celebrations,
+    META_CELEBRATE, acknowledge_celebration, pending_celebrations, push_pending_celebrations,
 };
 pub use eval::{META_STATE, evaluate};
 

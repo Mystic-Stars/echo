@@ -116,9 +116,15 @@ pub fn attributes_hook(p: Placement) -> impl Fn(WindowAttributes) -> WindowAttri
     }
 }
 
-/// 窗口重新显示时调用（关闭窗口只是隐藏，从托盘或再次启动重新打开时会再次显示）。
+/// 窗口显示或从最小化恢复时调用。
 pub fn on_shown(f: impl Fn() + 'static) {
     STATE.with(|s| *s.on_shown.borrow_mut() = Some(Rc::new(f)));
+}
+
+fn notify_shown() {
+    if let Some(f) = STATE.with(|s| s.on_shown.borrow().clone()) {
+        slint::Timer::single_shot(Duration::ZERO, move || f());
+    }
 }
 
 /// 窗口对象创建后调用：连接标题栏按钮；`on_setting_change` 在系统主题 / 动画设置变化时调用。
@@ -488,10 +494,9 @@ unsafe extern "system" fn subclass_proc(
             }
             // 别人把图标清空（Slint 没设置 icon 时）就忽略，保留资源里的图标
             WM_SETICON if lparam == 0 => return 0,
-            WM_SHOWWINDOW if wparam != 0 => {
-                if let Some(f) = STATE.with(|s| s.on_shown.borrow().clone()) {
-                    slint::Timer::single_shot(Duration::ZERO, move || f());
-                }
+            WM_SHOWWINDOW if wparam != 0 => notify_shown(),
+            WM_SYSCOMMAND if wparam & 0xfff0 == SC_RESTORE as usize && IsIconic(h) != 0 => {
+                notify_shown()
             }
             WM_SETTINGCHANGE | WM_THEMECHANGED => {
                 if let Some(f) = STATE.with(|s| s.on_setting_change.borrow().clone()) {
