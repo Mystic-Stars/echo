@@ -242,7 +242,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             });
         }
         foreground::WM_APP_FOREGROUND => {
-            with_daemon(|d| d.on_foreground(wp as HWND));
+            with_daemon(Daemon::sync_foreground);
             return 0;
         }
         WM_TIMER => {

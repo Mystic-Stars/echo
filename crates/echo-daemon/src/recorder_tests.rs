@@ -347,3 +347,76 @@ fn same_app_windows_and_simultaneous_switches_never_double_count() {
     r.prepare_flush(60, 60);
     assert_eq!(r.pending().focus, vec![focus(1, 0, 40), focus(3, 40, 60)]);
 }
+
+#[test]
+fn clock_rollback_cannot_reassign_seconds_after_flush_or_switch() {
+    let mut r = rec();
+    r.set_foreground(Some(1), 100);
+    r.prepare_flush(160, 160);
+    r.clear_pending();
+    r.set_foreground(Some(2), 150);
+    r.set_foreground(Some(3), 170);
+    r.set_foreground(None, 165);
+    r.set_foreground(Some(4), 166);
+    assert_eq!(
+        r.live_delta(180).focus,
+        vec![focus(2, 160, 170), focus(4, 170, 180)]
+    );
+}
+
+#[test]
+fn database_and_live_focus_partition_each_day_across_flushes() {
+    use echo_core::{
+        Db, daytime,
+        model::{NewApp, TimeRange},
+        stats,
+    };
+
+    for ds in [
+        DayStart::new(0, 0),
+        DayStart::new(4, 0),
+        DayStart::new(4, 30),
+    ] {
+        let mut db = Db::open_in_memory().unwrap();
+        let app = |name: &str| {
+            db.ensure_app(
+                &NewApp {
+                    exe_path: format!("C:\\{name}"),
+                    exe_name: name.into(),
+                    display_name: None,
+                    icon: None,
+                },
+                0,
+            )
+            .unwrap()
+        };
+        let chat = app("WeChat.exe");
+        let editor = app("editor.exe");
+        let day = daytime::logical_day(1_765_500_000, ds, &TZ);
+        let (start, end) = daytime::day_range(day, ds, &TZ);
+        let previous = TimeRange::new(start - 86400, start);
+        let today = TimeRange::new(start, end);
+        let mut r = Recorder::new(ds);
+        r.set_foreground(Some(chat), start - 20);
+        r.set_foreground(Some(editor), start - 10);
+        r.set_foreground(None, start + 10);
+        r.set_foreground(Some(editor), start + 12);
+        for cut in [start - 15, start, start + 20, start + 25] {
+            r.confirm(cut);
+            r.prepare_flush(cut, start + 25);
+            db.write_batch(r.pending()).unwrap();
+            r.clear_pending();
+            let d = r.live_delta(start + 25);
+            assert_eq!(d, r.live_delta(start + 25));
+            for (range, expected) in [(previous, 20), (today, 23)] {
+                assert_eq!(
+                    stats::screen_secs(db.conn(), range).unwrap() + d.focus_secs_in(range),
+                    expected
+                );
+            }
+        }
+        let usage = stats::app_usage(db.conn(), today).unwrap();
+        assert_eq!(usage.len(), 1);
+        assert_eq!(usage[0].app_id, editor);
+    }
+}
