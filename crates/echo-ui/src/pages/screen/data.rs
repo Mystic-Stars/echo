@@ -15,8 +15,11 @@ use super::detail::{self, DetailInputs, DetailView};
 use super::period::Period;
 use super::view::{self, Inputs, ScreenView};
 use crate::ipc_client;
+use crate::pages::live::Stored;
+use std::rc::Rc;
 
 pub struct Job {
+    pub periodic: bool,
     pub seq: u64,
     pub period: Period,
     pub detail: Option<AppId>,
@@ -29,6 +32,8 @@ pub struct Job {
 pub type IconPixels = Option<(u32, u32, Vec<u8>)>;
 
 pub struct Output {
+    /// 定时刷新遇到管道超时、落盘竞争或读库失败，保留上次的完整画面。
+    pub defer: bool,
     pub seq: u64,
     pub view: ScreenView,
     pub detail: Option<DetailView>,
@@ -36,10 +41,20 @@ pub struct Output {
     pub icons: Vec<(AppId, IconPixels)>,
 }
 
+#[derive(Clone)]
+struct Baseline {
+    rules: DisplayRules,
+    spans: Vec<FocusSpan>,
+    previous: Rc<[FocusSpan]>,
+    week: Option<Vec<FocusSpan>>,
+    earliest: Option<i64>,
+}
+
 #[derive(Default)]
 pub struct Worker {
     db: Option<Db>,
     rules: DisplayRules,
+    stored: Option<Stored<Baseline>>,
     names: HashMap<AppId, String>,
     first_seen: HashMap<AppId, i64>,
     earliest: Option<i64>,
@@ -92,14 +107,16 @@ impl Worker {
         let current = p.contains(today);
 
         // 增量可能跨过换日点，历史期间也要裁剪后合并。
+        let mut stored = self.stored.take();
         let db = self.db();
-        let (snapshot, _, delta) = ipc_client::live_snapshot(db, &job.pipe_name);
+        let (snapshot, daemon_running, delta) = ipc_client::live_snapshot(db, &job.pipe_name);
         let now = delta.as_ref().map_or(now, |d| d.now.max(now));
 
         let range = TimeRange::from(daytime::days_range(p.first, p.last, start, &tz));
         let prev = p.prev();
         let mut prev_range =
             TimeRange::from(daytime::days_range(prev.first, prev.last, start, &tz));
+        let previous = prev_range;
         if current {
             // 同期：上一期只比到同样的进度
             let elapsed = (now - range.start).clamp(0, prev_range.len());
@@ -114,25 +131,43 @@ impl Worker {
             stats::period::day_ranges(f, l, start, &tz)
         });
 
-        let queried =
-            db.and_then(|db| Self::query(db, range, prev_range, detail_days.as_deref(), p.mode));
-        let rules = db
-            .and_then(|db| DisplayRules::read(db.conn()).ok())
-            .unwrap_or_default();
+        // 日详情额外查询所在周，打开详情时不能复用只含当天的缓存。
+        if job.detail.is_some()
+            && p.mode == super::period::Mode::Day
+            && stored
+                .as_ref()
+                .is_some_and(|cache| cache.value.week.is_none())
+        {
+            stored = None;
+        }
+        let queried = db.and_then(|db| {
+            Stored::read(&mut stored, db, range, || {
+                Self::query(db, range, previous, detail_days.as_deref(), p.mode)
+            })
+            .map_err(|e| echo_core::log_warn!("屏幕使用：查询失败：{e}"))
+            .ok()
+        });
+        let defer = job.periodic
+            && ((daemon_running && delta.is_none())
+                || (db.is_some() && (snapshot.is_none() || queried.is_none())));
         drop(snapshot);
-        if rules != self.rules {
-            self.names.clear();
-            self.first_seen.clear();
-            self.rules = rules;
-        }
-        if queried.is_none() {
+        if let Some(base) = queried {
+            if self.rules != base.rules {
+                self.names.clear();
+                self.first_seen.clear();
+                self.rules = base.rules;
+            }
+            self.stored = stored;
+            self.earliest = base.earliest;
+            spans = base.spans;
+            prev_secs = base
+                .previous
+                .iter()
+                .map(|f| prev_range.overlap(f.start_ts, f.end_ts))
+                .sum();
+            detail_spans = base.week;
+        } else {
             self.db = None;
-        }
-        if let Some((s, ps, ds, earliest)) = queried {
-            self.earliest = earliest;
-            spans = s;
-            prev_secs = ps;
-            detail_spans = ds;
         }
         if let Some(d) = &delta {
             merge_live(&mut spans, d, range);
@@ -184,6 +219,7 @@ impl Worker {
 
         let icons = self.load_icons(&want);
         Output {
+            defer,
             seq: job.seq,
             view,
             detail,
@@ -192,39 +228,34 @@ impl Worker {
     }
 
     /// 期间内的区间、对比期间的秒数、（日视图打开详情时）所在那一周的区间。
-    #[allow(clippy::type_complexity, reason = "只在这里用一次")]
     fn query(
         db: &Db,
         range: TimeRange,
         prev_range: TimeRange,
         detail_days: Option<&[(time::Date, TimeRange)]>,
         mode: super::period::Mode,
-    ) -> Option<(Vec<FocusSpan>, i64, Option<Vec<FocusSpan>>, Option<i64>)> {
+    ) -> echo_core::db::Result<Baseline> {
         let conn = db.conn();
-        let result = (|| -> echo_core::db::Result<_> {
-            let spans = stats::focus_spans(conn, range)?;
-            let prev = stats::screen_secs(conn, prev_range)?;
-            let week = match detail_days {
-                Some(days) if mode == super::period::Mode::Day => match (days.first(), days.last())
-                {
-                    (Some(a), Some(b)) => Some(stats::focus_spans(
-                        conn,
-                        TimeRange::new(a.1.start, b.1.end),
-                    )?),
-                    _ => None,
-                },
+        let spans = stats::focus_spans(conn, range)?;
+        let previous = stats::focus_spans(conn, prev_range)?.into();
+        let week = match detail_days {
+            Some(days) if mode == super::period::Mode::Day => match (days.first(), days.last()) {
+                (Some(a), Some(b)) => Some(stats::focus_spans(
+                    conn,
+                    TimeRange::new(a.1.start, b.1.end),
+                )?),
                 _ => None,
-            };
-            let earliest = stats::together::earliest_record(conn)?;
-            Ok((spans, prev, week, earliest))
-        })();
-        match result {
-            Ok(rows) => Some(rows),
-            Err(e) => {
-                echo_core::log_warn!("屏幕使用：查询失败：{e}");
-                None
-            }
-        }
+            },
+            _ => None,
+        };
+        let earliest = stats::together::earliest_record(conn)?;
+        Ok(Baseline {
+            rules: DisplayRules::read(conn)?,
+            spans,
+            previous,
+            week,
+            earliest,
+        })
     }
 
     /// 有不认识的应用 id 时重新读一次应用表（不含图标，很快）。

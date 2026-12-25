@@ -13,9 +13,11 @@ use time::Date;
 
 use super::view::{self, KeyboardView, Period};
 use crate::ipc_client;
+use crate::pages::live::Stored;
 
 /// 一次刷新请求（界面线程发出）。
 pub struct Job {
+    pub periodic: bool,
     pub period: Period,
     pub day_start: DayStart,
     pub tz: ConfiguredTz,
@@ -23,6 +25,8 @@ pub struct Job {
 }
 
 pub struct Output {
+    /// 定时刷新遇到管道超时、落盘竞争或读库失败，保留上次的完整画面。
+    pub defer: bool,
     pub period: Period,
     pub view: KeyboardView,
 }
@@ -30,6 +34,7 @@ pub struct Output {
 #[derive(Default)]
 pub struct Worker {
     db: Option<Db>,
+    stored: Option<Stored<KeyboardSummary>>,
 }
 
 use crate::clock::now_unix;
@@ -129,8 +134,9 @@ impl Worker {
         let tz = job.tz;
         let start = job.day_start;
 
+        let mut stored = self.stored.take();
         let db = self.db();
-        let (_snapshot, _, delta) = ipc_client::live_snapshot(db, &job.pipe_name);
+        let (snapshot, daemon_running, delta) = ipc_client::live_snapshot(db, &job.pipe_name);
         let now = delta.as_ref().map_or_else(now_unix, |d| {
             // 模拟日期时不用 daemon 的实时时间顶替
             if crate::clock::simulated() {
@@ -142,23 +148,117 @@ impl Worker {
         let today = daytime::logical_day(now, start, &tz);
         let (first, last) = period_days(job.period, today);
 
+        let range = TimeRange::from(daytime::days_range(first, last, start, &tz));
         let queried = db.and_then(|db| {
-            stats::keyboard_summary(db.conn(), first, last, start, &tz)
-                .map_err(|e| echo_core::log_warn!("键盘统计：查询失败：{e}"))
-                .ok()
+            Stored::read(&mut stored, db, range, || {
+                stats::keyboard_summary(db.conn(), first, last, start, &tz)
+            })
+            .map_err(|e| echo_core::log_warn!("键盘统计：查询失败：{e}"))
+            .ok()
         });
-        let mut summary = queried.unwrap_or_else(|| {
-            empty_summary(TimeRange::from(daytime::days_range(
-                first, last, start, &tz,
-            )))
-        });
+        let defer = job.periodic
+            && ((daemon_running && delta.is_none())
+                || (db.is_some() && (snapshot.is_none() || queried.is_none())));
+        drop(snapshot);
+        self.stored = stored;
+        let mut summary = queried.unwrap_or_else(|| empty_summary(range));
         if let Some(d) = &delta {
             merge_delta(&mut summary, d, first, last, &tz);
         }
 
         Output {
+            defer,
             period: job.period,
             view: view::build(job.period, today, first, last, &summary),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use echo_core::daytime::FixedOffset;
+    use echo_core::model::{
+        FlushBatch, InputCounts, InputMinute, KeyHourCount, NewApp, ShortcutCount,
+    };
+    use time::macros::date;
+
+    #[test]
+    fn cached_counts_are_replaced_exactly_once_on_flush() {
+        let path =
+            std::env::temp_dir().join(format!("echo-live-keyboard-{}.db", std::process::id()));
+        let mut writer = Db::open(&path).unwrap();
+        let app_id = writer
+            .ensure_app(
+                &NewApp {
+                    exe_path: r"C:\Example.exe".into(),
+                    exe_name: "Example.exe".into(),
+                    display_name: None,
+                    icon: None,
+                },
+                0,
+            )
+            .unwrap();
+        let reader = Db::open_readonly(&path).unwrap();
+        let batch = FlushBatch {
+            input: vec![InputMinute {
+                minute_ts: 36_000,
+                app_id,
+                counts: InputCounts {
+                    keys: 7,
+                    lclick: 2,
+                    scroll: 3,
+                    mouse_mm: 100,
+                    ..Default::default()
+                },
+            }],
+            key_hours: vec![KeyHourCount {
+                hour_ts: 36_000,
+                vk: 65,
+                count: 7,
+            }],
+            shortcuts: vec![ShortcutCount {
+                day: "1970-01-01".into(),
+                combo: "Ctrl+A".into(),
+                count: 2,
+            }],
+            ..Default::default()
+        };
+        let live = LiveDelta {
+            input: batch.input.clone(),
+            key_hours: batch.key_hours.clone(),
+            shortcuts: batch.shortcuts.clone(),
+            ..Default::default()
+        };
+        let day = date!(1970 - 01 - 01);
+        let start = DayStart { hour: 0, minute: 0 };
+        let tz = FixedOffset(0);
+        let range = TimeRange::from(daytime::day_range(day, start, &tz));
+        let mut stored = None;
+        let mut queries = 0;
+        let mut read = |delta: &LiveDelta| {
+            let (_tx, _) = reader.snapshot_with(|| ()).unwrap();
+            let mut summary = Stored::read(&mut stored, &reader, range, || {
+                queries += 1;
+                stats::keyboard_summary(reader.conn(), day, day, start, &tz)
+            })
+            .unwrap();
+            merge_delta(&mut summary, delta, day, day, &tz);
+            summary
+        };
+        let initial = read(&live);
+        assert_eq!(initial.total_keys, 7);
+        assert_eq!(initial.keys[0].count, 7);
+        assert_eq!(initial.hourly[10], 7);
+        assert_eq!(initial.shortcuts[0].1, 2);
+        assert_eq!(initial.mouse.lclick, 2);
+        assert_eq!(read(&live), initial);
+        writer.write_batch(&batch).unwrap();
+        assert_eq!(read(&LiveDelta::default()), initial);
+        assert_eq!(read(&live).total_keys, 14);
+        assert_eq!(queries, 2);
+        drop(reader);
+        drop(writer);
+        std::fs::remove_file(path).unwrap();
     }
 }

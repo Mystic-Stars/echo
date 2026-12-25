@@ -38,7 +38,8 @@ pub fn live_snapshot<'a>(
     let fetch = || match request(pipe, &Request::GetLiveDelta, DEFAULT_TIMEOUT) {
         Ok(Response::LiveDelta(d)) => (true, Some(d)),
         Ok(_) => (true, None),
-        Err(_) => (false, None),
+        // 超时或管道忙时状态未知，不应误判为离线并自动拉起第二个 daemon。
+        Err(e) => (e.kind() != io::ErrorKind::NotFound, None),
     };
     let Some(db) = db else {
         let (running, delta) = fetch();

@@ -1,6 +1,6 @@
 //! 键盘统计页（DESIGN.md 11.3）：总按键数、ANSI 键盘热力图、快捷键排行、24 小时敲击分布、鼠标分区。
 //!
-//! 数据流：进入页面、切换期间时，向后台线程（[`data::Worker`]）发一次刷新；它查只读数据库、
+//! 数据流：进入页面、切换期间及可见时输入变化后，向后台线程（[`data::Worker`]）发一次刷新；它查只读数据库、
 //! 合并 daemon 未落盘的增量，整理成 [`view::KeyboardView`]，再用 `slint::invoke_from_event_loop`
 //! 交回界面线程写入 `KeyboardData`。隐私：只有「键码 × 小时」的计数，没有内容和顺序。
 
@@ -19,7 +19,7 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use super::sync_model;
 use crate::app::AppCtx;
-use crate::{AppWindow, KeyboardData, KeyboardHour, KeyboardKey, KeyboardShortcut, Page};
+use crate::{AppWindow, KeyboardData, KeyboardHour, KeyboardKey, KeyboardShortcut, Page, Router};
 use view::Period;
 
 struct KeyboardState {
@@ -62,7 +62,7 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         let weak = Rc::downgrade(&state);
         d.on_period_changed(move |_| {
             if let Some(state) = weak.upgrade() {
-                state.refresh();
+                state.refresh(false);
             }
         });
     }
@@ -72,8 +72,17 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         if page == Page::Keyboard
             && let Some(state) = weak.upgrade()
         {
-            state.refresh();
+            state.refresh(false);
         }
+    });
+    super::live::subscribe(ui, ctx, Page::Keyboard, || {
+        STATE.with(|slot| {
+            if let Some(s) = slot.borrow().as_ref()
+                && !s.busy.get()
+            {
+                s.refresh(true);
+            }
+        });
     });
 }
 
@@ -122,12 +131,13 @@ impl KeyboardState {
         })
     }
 
-    fn refresh(&self) {
+    fn refresh(&self, periodic: bool) {
         if self.busy.get() {
             self.pending.set(true);
             return;
         }
         let job = data::Job {
+            periodic,
             period: self.period(),
             day_start: self.ctx.config().day_start(),
             tz: self.ctx.config().record.time_zone(),
@@ -145,12 +155,19 @@ impl KeyboardState {
 
     fn apply(&self, out: data::Output) {
         self.busy.set(false);
-        if self.pending.replace(false) || out.period != self.period() {
-            // 查询期间用户又切换了期间：丢掉旧结果，按当前期间重查
-            self.refresh();
+        let pending = self.pending.replace(false);
+        let Some(ui) = self.ui.upgrade() else { return };
+        if ui.global::<Router>().get_current() != Page::Keyboard {
             return;
         }
-        let Some(ui) = self.ui.upgrade() else { return };
+        if pending || out.period != self.period() {
+            // 查询期间用户又切换了期间：丢掉旧结果，按当前期间重查
+            self.refresh(false);
+            return;
+        }
+        if out.defer {
+            return;
+        }
         let v = out.view;
         let d = ui.global::<KeyboardData>();
         d.set_has_data(v.has_data);

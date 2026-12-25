@@ -5,17 +5,19 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use echo_core::app_display::DisplayRules;
 use echo_core::convert::format_duration;
 use echo_core::convert::lines::{self, DailyContext, TimeOfDay};
 use echo_core::daytime::{self, ConfiguredTz, DayStart, TimeZone};
 use echo_core::ipc::LiveDelta;
-use echo_core::model::{AppId, DaySummary, DayTotal, TimeRange};
+use echo_core::model::{AppId, DaySummary, DayTotal, FocusSpan, TimeRange};
 use echo_core::{Db, stats};
 
 use super::view::{self, HomeView, Inputs, TOP_N};
 use crate::ipc_client;
+use crate::pages::live::Stored;
 use crate::pages::report::period::ReportPeriod;
 
 /// 一次刷新请求（界面线程发出）。
@@ -30,21 +32,32 @@ pub struct Job {
 pub type IconPixels = Option<(u32, u32, Vec<u8>)>;
 
 pub struct Output {
+    /// 定时刷新遇到管道超时、落盘竞争或读库失败，保留上次的完整画面。
+    pub defer: bool,
     pub view: HomeView,
     pub report: Option<String>,
     /// 本次新出现的应用图标（每个应用只发一次）
     pub icons: Vec<(AppId, IconPixels)>,
 }
 
+#[derive(Clone)]
+struct Baseline {
+    rules: DisplayRules,
+    summary: DaySummary,
+    yesterday: Rc<[FocusSpan]>,
+    days: i64,
+}
+
 #[derive(Default)]
 pub struct Worker {
     db: Option<Db>,
+    stored: Option<Stored<Baseline>>,
     /// 进入首页时重查上周报告，定时刷新时复用。
     report: Option<(ReportPeriod, DayStart, Option<String>)>,
     rules: DisplayRules,
     names: HashMap<AppId, String>,
     icons_sent: HashSet<AppId>,
-    /// 「今日一句」按（逻辑日、时段、是否有数据）固定下来，避免每 5 秒换一句
+    /// 「今日一句」按（逻辑日、时段、是否有数据）固定下来，避免刷新时换句子
     line: Option<(String, TimeOfDay, bool, String)>,
 }
 
@@ -95,6 +108,7 @@ impl Worker {
         let tz = job.tz;
         let start = job.day_start;
 
+        let mut stored = self.stored.take();
         let db = self.db();
         let (snapshot, daemon_running, delta) = ipc_client::live_snapshot(db, &job.pipe_name);
         let now = delta.as_ref().map_or_else(now_unix, |d| {
@@ -105,21 +119,26 @@ impl Worker {
                 d.now.max(now_unix())
             }
         });
-        let queried = db.and_then(|db| Self::query(db, now, start, &tz, delta.as_ref()));
-        let rules = db
-            .and_then(|db| DisplayRules::read(db.conn()).ok())
-            .unwrap_or_default();
+        let queried =
+            db.and_then(|db| Self::query(db, now, start, &tz, delta.as_ref(), &mut stored));
+        let defer = !job.refresh_report
+            && ((daemon_running && delta.is_none())
+                || (db.is_some() && (snapshot.is_none() || queried.is_none())));
         drop(snapshot);
-        if rules != self.rules {
+        if let Some((_, _, _, rules)) = &queried
+            && *rules != self.rules
+        {
             self.names.clear();
             self.line = None;
-            self.rules = rules;
+            self.rules = rules.clone();
         }
         if queried.is_none() {
             self.db = None;
+        } else {
+            self.stored = stored;
         }
         let (mut summary, yesterday, days_together) = match queried {
-            Some(q) => q,
+            Some((day, yesterday, days, _)) => (day, yesterday, days),
             None => (empty_summary(now, start, &tz), None, 1),
         };
         if let Some(d) = &delta {
@@ -155,6 +174,7 @@ impl Worker {
         }
         let report = self.weekly_report(summary.day, start, &tz);
         Output {
+            defer,
             view,
             icons,
             report,
@@ -190,25 +210,32 @@ impl Worker {
         start: DayStart,
         tz: &dyn TimeZone,
         delta: Option<&LiveDelta>,
-    ) -> Option<(DaySummary, Option<i64>, i64)> {
+        stored: &mut Option<Stored<Baseline>>,
+    ) -> Option<(DaySummary, Option<i64>, i64, DisplayRules)> {
         let conn = db.conn();
         let today = daytime::logical_day(now, start, tz);
         let result = (|| -> echo_core::db::Result<_> {
-            let summary = stats::day_summary(conn, today, start, tz)?;
-
-            let unflushed = |r: TimeRange| delta.map_or(0, |d| d.focus_secs_in(r));
+            let range = daytime::day_range(today, start, tz).into();
             let yday = TimeRange::from(daytime::day_range(daytime::prev_day(today), start, tz));
-            let full = stats::screen_secs(conn, yday)? + unflushed(yday);
-            let yesterday = if full > 0 {
-                let elapsed = (now - summary.range.start).clamp(0, yday.len());
+            let base = Stored::read(stored, db, range, || {
+                Ok(Baseline {
+                    rules: DisplayRules::read(conn)?,
+                    summary: stats::day_summary(conn, today, start, tz)?,
+                    yesterday: stats::focus_spans(conn, yday)?.into(),
+                    days: stats::days_together(conn, now, start, tz)?,
+                })
+            })?;
+            let unflushed = |r: TimeRange| delta.map_or(0, |d| d.focus_secs_in(r));
+            let yesterday = (!base.yesterday.is_empty() || unflushed(yday) > 0).then(|| {
+                let elapsed = (now - base.summary.range.start).clamp(0, yday.len());
                 let same = TimeRange::new(yday.start, yday.start + elapsed);
-                Some(stats::screen_secs(conn, same)? + unflushed(same))
-            } else {
-                None
-            };
-
-            let days = stats::days_together(conn, now, start, tz)?;
-            Ok((summary, yesterday, days))
+                base.yesterday
+                    .iter()
+                    .map(|f| same.overlap(f.start_ts, f.end_ts))
+                    .sum::<i64>()
+                    + unflushed(same)
+            });
+            Ok((base.summary, yesterday, base.days, base.rules))
         })();
         match result {
             Ok(r) => Some(r),
