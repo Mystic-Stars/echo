@@ -380,7 +380,9 @@ pub struct Rituals {
     pub wrap_up_after: ClockTime,
     /// 周一早安附带周报入口
     pub weekly_report: bool,
-    /// 里程碑卡片
+    /// 解锁成就时发一条通知
+    pub achievements: bool,
+    /// 里程碑卡片（关闭后里程碑成就只发普通 Toast）
     pub milestones: bool,
     /// 节日彩蛋
     pub holidays: bool,
@@ -397,6 +399,7 @@ impl Default for Rituals {
             wrap_up: true,
             wrap_up_after: ClockTime::new(18, 0),
             weekly_report: true,
+            achievements: true,
             milestones: true,
             holidays: true,
             birthday: None,
@@ -518,6 +521,7 @@ mod tests {
         assert_eq!(c.reminders.late_night.after, ClockTime::new(0, 30));
         assert!(c.reminders.app_limits.is_empty());
         assert!(c.rituals.morning && c.rituals.wrap_up);
+        assert!(c.rituals.achievements);
         assert!(c.dnd.when_fullscreen);
         assert_eq!(c.dnd.max_defer_minutes, 30);
         assert!(c.rituals.recap_missed_wrap_up);

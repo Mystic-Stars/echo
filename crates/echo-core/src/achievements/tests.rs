@@ -230,3 +230,94 @@ fn habits_light_weekday_and_streak() {
             .contains("minute_cursor")
     );
 }
+
+#[test]
+fn announce_respects_switch_and_dnd() {
+    use crate::config::{ClockTime, Config};
+    use crate::reminder::DndInput;
+
+    let now = local(datetime!(2026-12-25 10:56));
+    let mut cfg = Config::default();
+    let calm = DndInput::default();
+    assert!(should_announce(&cfg, now, calm, true, &TZ));
+
+    // 成就通知开关关闭：无论免打扰如何都不弹
+    cfg.rituals.achievements = false;
+    assert!(!should_announce(&cfg, now, calm, true, &TZ));
+
+    // 开着，但用户不在场 / 暂停（active = false）不弹
+    cfg.rituals.achievements = true;
+    assert!(!should_announce(&cfg, now, calm, false, &TZ));
+
+    // 安静时段内不弹，时段外恢复
+    cfg.dnd.quiet_hours = true;
+    cfg.dnd.quiet_start = ClockTime::new(6, 0);
+    cfg.dnd.quiet_end = ClockTime::new(23, 0);
+    assert!(!should_announce(&cfg, now, calm, true, &TZ));
+    let late = local(datetime!(2026-12-25 23:30));
+    assert!(should_announce(&cfg, late, calm, true, &TZ));
+
+    // 全屏 / 演示 / 系统专注按各自开关判定
+    cfg.dnd.quiet_hours = false;
+    let fullscreen = DndInput {
+        fullscreen: true,
+        ..Default::default()
+    };
+    assert!(!should_announce(&cfg, now, fullscreen, true, &TZ));
+    cfg.dnd.when_fullscreen = false;
+    assert!(should_announce(&cfg, now, fullscreen, true, &TZ));
+    let focus = DndInput {
+        focus_assist: true,
+        ..Default::default()
+    };
+    assert!(!should_announce(&cfg, now, focus, true, &TZ));
+    cfg.dnd.follow_focus_assist = false;
+    assert!(should_announce(&cfg, now, focus, true, &TZ));
+}
+
+#[test]
+fn evaluate_queues_pending_celebrations_atomically() {
+    let db = Db::open_in_memory().unwrap();
+    let now = local(datetime!(2026-12-11 10:00));
+    let unlocked = eval(&db, now);
+    assert!(!unlocked.is_empty());
+    let pending: Vec<&str> = pending_celebrations(db.conn())
+        .unwrap()
+        .iter()
+        .map(|d| d.id)
+        .collect();
+    assert_eq!(pending, ids(&unlocked));
+    // 再次评估不会重复追加
+    assert!(eval(&db, now + 60).is_empty());
+    assert_eq!(
+        pending_celebrations(db.conn()).unwrap().len(),
+        pending.len()
+    );
+}
+
+#[test]
+fn failed_queue_write_rolls_back_unlock_and_cursor_then_retries_once() {
+    let db = Db::open_in_memory().unwrap();
+    let now = local(datetime!(2026-12-11 10:00));
+    db.conn()
+        .execute_batch(
+            "CREATE TRIGGER fail_queue BEFORE INSERT ON meta
+         WHEN NEW.key = 'achievements.celebrate'
+         BEGIN SELECT RAISE(ABORT, 'queue failed'); END;",
+        )
+        .unwrap();
+    assert!(evaluate(&db, now, DayStart::default(), &TZ).is_err());
+    assert!(db.meta_get(eval::META_STATE).unwrap().is_none());
+    assert!(pending_celebrations(db.conn()).unwrap().is_empty());
+    assert!(
+        list_with_progress(db.conn())
+            .unwrap()
+            .iter()
+            .all(|a| !a.is_unlocked())
+    );
+    db.conn().execute_batch("DROP TRIGGER fail_queue").unwrap();
+    let first = eval(&db, now + 60);
+    assert!(ids(&first).contains(&"first_echo"));
+    assert!(eval(&db, now + 120).is_empty());
+    assert_eq!(pending_celebrations(db.conn()).unwrap().len(), first.len());
+}

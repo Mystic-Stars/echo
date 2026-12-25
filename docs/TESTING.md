@@ -231,7 +231,7 @@
 - [ ] 暂停记录期间解锁 / 锁屏：不触发仪式。
 
 **成就**
-- [ ] 每次落盘后评估：新解锁的弹「解锁成就：xxx」Toast（撒花波波），`meta.achievements.celebrate` 追加 id；`百日之约 / 老朋友 / 千锤百炼 / 跑完马拉松` 在开启里程碑时改为 `Echo.exe --card milestone --achievement <id>`。
+- [ ] 每次落盘后评估：新解锁时若「成就」开关开启且不在免打扰（安静时段、全屏 / 演示、系统专注、离开或暂停记录），弹「解锁成就：xxx」Toast（撒花波波）；`百日之约 / 老朋友 / 千锤百炼 / 跑完马拉松` 在开启里程碑时改为 `Echo.exe --card milestone --achievement <id>`。关闭「成就」开关或处于免打扰时不弹 Toast 和里程碑卡片，`meta.achievements.celebrate` 仍追加 id，下次打开界面照常庆祝。
 - [ ] 同一成就不会重复通知；退出途中的落盘不评估。
 
 **通知历史**

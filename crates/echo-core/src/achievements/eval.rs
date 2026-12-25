@@ -203,12 +203,12 @@ impl Ctx<'_> {
 /// daemon 每次落盘后调用（约 60 秒一次）。`start` 是用户设置的一天起点。
 pub fn evaluate(db: &Db, now: i64, start: DayStart, tz: &dyn TimeZone) -> Result<Vec<Unlocked>> {
     let conn = db.conn();
+    let tx = conn.unchecked_transaction()?;
     let mut state = load_state(db)?;
     let mut existing = Vec::with_capacity(ACHIEVEMENTS.len());
     for def in ACHIEVEMENTS {
         existing.push(read_row(conn, def.id)?.unwrap_or((0, None)));
     }
-    let tx = conn.unchecked_transaction()?;
 
     // 键鼠累计：推进游标，再临时加上未封口的部分
     let sealed = daytime::minute_floor(now) - SEAL_LAG_SECS;
@@ -267,6 +267,11 @@ pub fn evaluate(db: &Db, now: i64, start: DayStart, tz: &dyn TimeZone) -> Result
     state.last_eval = now;
     let json = serde_json::to_string(&state).unwrap_or_default();
     db.meta_set(META_STATE, &json)?;
+    // 「待庆祝」和解锁在同一个事务里写入：写入失败就一起回滚，下次评估会重新解锁并补上庆祝。
+    if !unlocked.is_empty() {
+        let ids: Vec<&str> = unlocked.iter().map(|u| u.def.id).collect();
+        super::push_pending_celebrations(db, &ids)?;
+    }
     tx.commit()?;
     Ok(unlocked)
 }

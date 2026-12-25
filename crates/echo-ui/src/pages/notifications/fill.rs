@@ -99,6 +99,7 @@ pub fn refresh(ui: &AppWindow, ctx: &AppCtx, state: &State) {
         data.set_wrapup_index(i);
         *state.wrapup.borrow_mut() = v;
         data.set_weekly_on(rit.weekly_report);
+        data.set_achievement_on(rit.achievements);
         data.set_milestone_on(rit.milestones);
 
         data.set_fullscreen_on(d.when_fullscreen);
