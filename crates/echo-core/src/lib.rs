@@ -12,6 +12,7 @@ pub mod daytime;
 pub mod db;
 pub mod export;
 pub mod festival;
+pub mod import;
 pub mod ipc;
 pub mod log;
 pub mod model;
