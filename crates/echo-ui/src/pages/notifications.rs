@@ -182,6 +182,7 @@ fn set_switch(cfg: &mut Config, key: &str, on: bool) {
         "recap" => cfg.rituals.recap_missed_wrap_up = on,
         "wrapup" => cfg.rituals.wrap_up = on,
         "weekly" => cfg.rituals.weekly_report = on,
+        "achievement" => cfg.rituals.achievements = on,
         "milestone" => cfg.rituals.milestones = on,
         "fullscreen" => cfg.dnd.when_fullscreen = on,
         "focus" => cfg.dnd.follow_focus_assist = on,

@@ -1,7 +1,7 @@
 //! 成就（PRODUCT 2.6）的界面部分：主页底部入口、成就墙（主页的二级页面）、启动时的庆祝卡片。
 //!
 //! 成就的评估和「待庆祝」列表由 daemon 维护（`echo_core::achievements`）；界面只读数据库，
-//! 唯一的写操作是庆祝卡片看完后 `clear_pending_celebrations`（用读写连接，短暂打开即关）。
+//! 唯一的写操作是庆祝卡片看完后 `acknowledge_celebration`（用读写连接，短暂打开即关）。
 //! 节日彩蛋（主页问候 + 设置页生日）在 [`festival`]。
 
 pub mod festival;
@@ -85,6 +85,15 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         });
     }
 
+    {
+        let weak = Rc::downgrade(&state);
+        crate::window::on_shown(move || {
+            if let Some(state) = weak.upgrade() {
+                state.start_celebrations();
+            }
+        });
+    }
+
     state.start_celebrations();
 }
 
@@ -161,8 +170,13 @@ impl State {
         }
     }
 
-    /// 启动时：有待庆祝的成就就弹出第一张。
+    /// 启动或重新显示窗口时：有待庆祝的成就就弹出第一张。
     fn start_celebrations(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        // 已经在庆祝（包括窗口只是被隐藏后再显示）就不重复加载
+        if ui.global::<AchievementData>().get_celebrate_visible() {
+            return;
+        }
         let pending = self
             .ctx
             .with_db(|db| achievements::pending_celebrations(db.conn()))
@@ -196,8 +210,12 @@ impl State {
         data.set_celebrate_visible(true);
     }
 
-    /// 「收下啦」：换下一张；全部看完后关闭并清空待庆祝列表。
+    /// 每次只确认当前卡片，中途退出也不会重播已收下的成就。
     fn next_celebration(&self) {
+        let Some(&def) = self.pending.borrow().get(self.pos.get()) else {
+            return;
+        };
+        acknowledge(def.id);
         self.pos.set(self.pos.get() + 1);
         if self.pos.get() < self.pending.borrow().len() {
             self.show_celebration();
@@ -207,19 +225,18 @@ impl State {
             ui.global::<AchievementData>().set_celebrate_visible(false);
         }
         self.pending.borrow_mut().clear();
-        clear_pending();
         self.refresh_entry();
     }
 }
 
-/// 用读写连接清空待庆祝列表（界面平时只读数据库，这是唯一的写入）。
-fn clear_pending() {
+/// 写入失败保留队列，下次打开时可重试。
+fn acknowledge(id: &str) {
     let result = echo_core::paths::db_path()
         .map_err(|e| e.to_string())
         .and_then(|p| Db::open(&p).map_err(|e| e.to_string()))
-        .and_then(|db| achievements::clear_pending_celebrations(&db).map_err(|e| e.to_string()));
+        .and_then(|db| achievements::acknowledge_celebration(&db, id).map_err(|e| e.to_string()));
     if let Err(e) = result {
-        echo_core::log_warn!("清空待庆祝成就失败：{e}");
+        echo_core::log_warn!("确认待庆祝成就失败：{e}");
     }
 }
 

@@ -165,10 +165,6 @@ impl Daemon {
         if unlocked.is_empty() {
             return;
         }
-        let ids: Vec<&str> = unlocked.iter().map(|u| u.def.id).collect();
-        if let Err(e) = achievements::push_pending_celebrations(&self.db, &ids) {
-            echo_core::log_warn!("记录待庆祝成就失败：{e}");
-        }
         for u in &unlocked {
             self.announce_achievement(u, now);
         }
@@ -177,6 +173,15 @@ impl Daemon {
     fn announce_achievement(&mut self, u: &Unlocked, now: i64) {
         let d = u.def;
         echo_core::log_info!("解锁成就 {}", d.id);
+        let active = self.rec.is_recording() && !self.rec.is_away() && !self.rec.is_paused();
+        // 查询失败时按免打扰处理，宁可等下次打开界面庆祝也不在状态不明时打扰
+        let dnd = crate::dnd::achievement_state(self.config.dnd.follow_focus_assist);
+        if !dnd.is_some_and(|dnd| {
+            achievements::should_announce(&self.config, now, dnd, active, &self.tz)
+        }) {
+            echo_core::log_info!("成就 {} 不弹通知（已关闭或免打扰），打开界面时庆祝", d.id);
+            return;
+        }
         let title = format!("解锁成就：{}", d.name);
         if self.config.rituals.milestones
             && MILESTONES.contains(&d.id)

@@ -43,7 +43,7 @@ export struct NotifPreview {
 /// 通知管理页的数据与回调（Rust：`ui.global::<NotificationsData>()`）。
 ///
 /// 开关和下拉框用统一的 key：sedentary / eye / late / limits / morning / recap / wrapup / weekly /
-/// milestone / fullscreen / defer / focus / quiet / quiet-start / quiet-end。
+/// achievement / milestone / fullscreen / defer / focus / quiet / quiet-start / quiet-end。
 export global NotificationsData {
     /// 首次加载数据前为 true
     in-out property <bool> loading;
@@ -73,6 +73,7 @@ export global NotificationsData {
     in-out property <int> wrapup-index;
     in property <[string]> wrapup-options;
     in property <bool> weekly-on;
+    in property <bool> achievement-on;
     in property <bool> milestone-on;
 
     // ---- 免打扰
@@ -340,10 +341,17 @@ component RitualsCard inherits Card {
         checked: NotificationsData.weekly-on;
     }
     Row {
+        key: "achievement";
+        icon: Icons.gift;
+        title: "成就";
+        description: "攒到目标时发一条通知，下次打开界面时庆祝";
+        checked: NotificationsData.achievement-on;
+    }
+    Row {
         key: "milestone";
         icon: Icons.trophy;
         title: "里程碑";
-        description: "相处 100 天、按键 100 万次这样的日子";
+        description: "相处 100 天、按键 100 万次这样的日子用卡片庆祝";
         checked: NotificationsData.milestone-on;
     }
 }

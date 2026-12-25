@@ -61,6 +61,7 @@ struct State {
     max_pressed: Cell<bool>,
     ui: RefCell<Option<slint::Weak<AppWindow>>>,
     on_setting_change: RefCell<Option<Rc<dyn Fn()>>>,
+    on_shown: RefCell<Option<Rc<dyn Fn()>>>,
 }
 
 thread_local! {
@@ -76,6 +77,7 @@ thread_local! {
         max_pressed: Cell::new(false),
         ui: RefCell::new(None),
         on_setting_change: RefCell::new(None),
+        on_shown: RefCell::new(None),
     };
 }
 
@@ -111,6 +113,17 @@ pub fn attributes_hook(p: Placement) -> impl Fn(WindowAttributes) -> WindowAttri
         attrs
             .with_class_name(MAIN_CLASS_NAME)
             .with_position(PhysicalPosition::new(p.normal.x, p.normal.y))
+    }
+}
+
+/// 窗口显示或从最小化恢复时调用。
+pub fn on_shown(f: impl Fn() + 'static) {
+    STATE.with(|s| *s.on_shown.borrow_mut() = Some(Rc::new(f)));
+}
+
+fn notify_shown() {
+    if let Some(f) = STATE.with(|s| s.on_shown.borrow().clone()) {
+        slint::Timer::single_shot(Duration::ZERO, move || f());
     }
 }
 
@@ -481,6 +494,10 @@ unsafe extern "system" fn subclass_proc(
             }
             // 别人把图标清空（Slint 没设置 icon 时）就忽略，保留资源里的图标
             WM_SETICON if lparam == 0 => return 0,
+            WM_SHOWWINDOW if wparam != 0 => notify_shown(),
+            WM_SYSCOMMAND if wparam & 0xfff0 == SC_RESTORE as usize && IsIconic(h) != 0 => {
+                notify_shown()
+            }
             WM_SETTINGCHANGE | WM_THEMECHANGED => {
                 if let Some(f) = STATE.with(|s| s.on_setting_change.borrow().clone()) {
                     slint::Timer::single_shot(Duration::from_millis(50), move || f());

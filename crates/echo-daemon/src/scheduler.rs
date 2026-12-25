@@ -92,7 +92,7 @@ impl Daemon {
             active,
             away_since: self.rec.away_since(),
             dnd: if active {
-                dnd::query()
+                dnd::query().unwrap_or_default()
             } else {
                 Default::default()
             },

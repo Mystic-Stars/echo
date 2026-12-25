@@ -711,6 +711,8 @@ impl Gen<'_> {
         let eval_at = (last_ts + 300).min(self.now);
         let unlocked = achievements::evaluate(self.db, eval_at, self.start, &self.tz)?;
         for u in &unlocked {
+            // 演示数据模拟已看完的历史成就，避免首次打开被连续遮挡。
+            achievements::acknowledge_celebration(self.db, u.def.id)?;
             self.stats.unlocked += 1;
             if self.notifications {
                 nk::log_notification(
