@@ -49,6 +49,22 @@ powershell -NoProfile -File scripts/package.ps1
 - 安装完成后启动 daemon；完成页可勾选「立即打开 Echo」。
 - 卸载：先运行 `EchoDaemon.exe --quit` → 删除程序文件、快捷方式、`Run\Echo`、`HKCU\Software\Classes\AppUserModelId\Echo.App` → 询问「是否同时删除 Echo 的记录数据？」（默认「否」；静默卸载不询问、保留数据），选「是」则删除 `%LOCALAPPDATA%\Echo`。
 
+## 桌面快捷方式与目录联接
+
+安装器使用当前用户的 Windows 桌面路径（`{userdesktop}`），支持系统重定向。Inno Setup 6.7 起默认开启 [RedirectionGuard](https://jrsoftware.org/ishelp/topic_setup_redirectionguard.htm)。普通用户用 `mklink /J` 建立的桌面联接可能被阻止，安装日志出现 `IPersistFile::Save failed; code 0x800701C0`，即使静默安装退出码为 0 也可能没有快捷方式。
+
+`desktop.iss` 保留进程保护，仅在非提升安装时读取桌面目录本身的联接信息。对于指向已存在的本地盘符路径的联接，`[Icons]` 直接在目标目录创建快捷方式，卸载日志也记录这个路径。普通桌面及其他情况沿用系统路径。未支持多层受阻联接、损坏的联接或无写权限的目标。覆盖安装时取消勾选会检查已有快捷方式，仅在它指向本次安装目录的 Echo.exe 且不带参数时才移除。
+
+### 隔离回归测试
+
+普通权限下运行，`-Compiler` 也可传完整路径。`-TargetRoot` 默认为临时目录，可指定另一块本地 NTFS 磁盘上的可写测试目录来验证跨盘联接。
+
+```powershell
+powershell -NoProfile -File installer/test-desktop.ps1 -Compiler ISCC.exe -TargetRoot D:\Temp
+```
+
+测试单独编译 `test-desktop.iss`，使用占位文件和独立的 AppId，不注册卸载项、不启动 Echo、不修改真实桌面。普通目录与临时联接均检查默认不创建、勾选、覆盖升级、取消、重新勾选及卸载，核对快捷方式目标、工作目录和无关文件。保留输出所示的临时目录及对应的联接目标供检查。该测试显式指定升级任务，未覆盖注册表中的任务记忆和真实桌面重定向配置。
+
 ## 手动验证清单
 
 在一台干净的 Windows 10 1903+ / 11（最好是虚拟机快照）上逐项检查：
