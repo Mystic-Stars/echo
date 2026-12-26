@@ -126,6 +126,88 @@ impl ThemeMode {
     }
 }
 
+/// 键盘统计页热力图展示的物理配列（仅影响前台显示与映射，后台始终完整记录所有按键）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum KeyboardLayout {
+    /// 全尺寸 104 键（默认）
+    #[default]
+    Full104,
+    /// 98 配列（紧凑全尺寸）
+    Compact98,
+    /// 87 键 TKL（无小键盘）
+    Tkl87,
+    /// 75% 紧凑 84 键（无门牙紧贴）
+    Compact75_84,
+    /// 75% 分区下沉式 82 键
+    Compact75_82,
+    /// 75% 经典 81 键（分区留白，Rainy75 同款）
+    Compact75_81,
+    /// 65% 紧凑配列
+    Compact65,
+    /// 60% 极简配列
+    Compact60,
+}
+
+impl KeyboardLayout {
+    pub const ALL: [KeyboardLayout; 8] = [
+        KeyboardLayout::Full104,
+        KeyboardLayout::Compact98,
+        KeyboardLayout::Tkl87,
+        KeyboardLayout::Compact75_84,
+        KeyboardLayout::Compact75_82,
+        KeyboardLayout::Compact75_81,
+        KeyboardLayout::Compact65,
+        KeyboardLayout::Compact60,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            KeyboardLayout::Full104 => "full_104",
+            KeyboardLayout::Compact98 => "compact_98",
+            KeyboardLayout::Tkl87 => "tkl_87",
+            KeyboardLayout::Compact75_84 => "compact_75_84",
+            KeyboardLayout::Compact75_82 => "compact_75_82",
+            KeyboardLayout::Compact75_81 => "compact_75_81",
+            KeyboardLayout::Compact65 => "compact_65",
+            KeyboardLayout::Compact60 => "compact_60",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            KeyboardLayout::Full104 => "全尺寸 (104 键)",
+            KeyboardLayout::Compact98 => "98 配列",
+            KeyboardLayout::Tkl87 => "TKL (87 键)",
+            KeyboardLayout::Compact75_84 => "75% (84 键)",
+            KeyboardLayout::Compact75_82 => "75% (82 键)",
+            KeyboardLayout::Compact75_81 => "75% (81 键)",
+            KeyboardLayout::Compact65 => "65% 紧凑",
+            KeyboardLayout::Compact60 => "60% 极简",
+        }
+    }
+
+    /// 未知名字返回 `None`。
+    pub fn parse(s: &str) -> Option<Self> {
+        let trimmed = s.trim();
+        if trimmed.eq_ignore_ascii_case("compact_75") {
+            return Some(KeyboardLayout::Compact75_81);
+        }
+        Self::ALL
+            .into_iter()
+            .find(|p| p.as_str().eq_ignore_ascii_case(trimmed))
+    }
+
+    /// 在 `ALL` 中的序号（0–7）。
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|p| *p == self).unwrap_or(0)
+    }
+
+    /// 按下拉框序号还原，越界时回落默认。
+    pub fn from_index(i: usize) -> Self {
+        Self::ALL.get(i).copied().unwrap_or_default()
+    }
+}
+
 /// 写成字符串、读的时候认不出就用默认值的枚举。
 macro_rules! lenient_str_enum {
     ($t:ty) => {
@@ -144,12 +226,14 @@ macro_rules! lenient_str_enum {
 }
 lenient_str_enum!(AccentPreset);
 lenient_str_enum!(ThemeMode);
+lenient_str_enum!(KeyboardLayout);
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Appearance {
     pub accent: AccentPreset,
     pub theme: ThemeMode,
+    pub keyboard_layout: KeyboardLayout,
 }
 
 // ---------------------------------------------------------------- 记录
@@ -512,6 +596,7 @@ mod tests {
         let c = Config::default();
         assert_eq!(c.appearance.accent, AccentPreset::Apricot);
         assert_eq!(c.appearance.theme, ThemeMode::System);
+        assert_eq!(c.appearance.keyboard_layout, KeyboardLayout::Full104);
         assert_eq!(c.day_start(), DayStart::new(4, 0));
         assert_eq!(c.record.idle_minutes, 5);
         assert_eq!(c.record.idle_secs(), 300);
@@ -586,9 +671,13 @@ mod tests {
 
     #[test]
     fn unknown_enum_values_fall_back() {
-        let c = Config::from_toml("[appearance]\naccent = \"purple\"\ntheme = \"DARK\"").unwrap();
+        let c = Config::from_toml(
+            "[appearance]\naccent = \"purple\"\ntheme = \"DARK\"\nkeyboard_layout = \"ergodox\"",
+        )
+        .unwrap();
         assert_eq!(c.appearance.accent, AccentPreset::Apricot);
         assert_eq!(c.appearance.theme, ThemeMode::Dark);
+        assert_eq!(c.appearance.keyboard_layout, KeyboardLayout::Full104);
     }
 
     #[test]
@@ -602,6 +691,7 @@ mod tests {
         let mut c = Config::default();
         c.appearance.accent = AccentPreset::Graphite;
         c.appearance.theme = ThemeMode::Dark;
+        c.appearance.keyboard_layout = KeyboardLayout::Compact75_81;
         c.record.day_start_minute = 30;
         c.record.utc_offset_minutes = Some(345);
         c.record.allowlist_enabled = true;
@@ -638,5 +728,24 @@ mod tests {
         assert_eq!(AccentPreset::Apricot.index(), 0);
         assert_eq!(AccentPreset::Graphite.index(), 5);
         assert_eq!(AccentPreset::parse(" Sky "), Some(AccentPreset::Sky));
+    }
+
+    #[test]
+    fn keyboard_layout_roundtrip_and_index() {
+        for (i, layout) in KeyboardLayout::ALL.into_iter().enumerate() {
+            assert_eq!(layout.index(), i);
+            assert_eq!(KeyboardLayout::from_index(i), layout);
+            assert_eq!(KeyboardLayout::parse(layout.as_str()), Some(layout));
+            assert!(!layout.label().is_empty());
+        }
+        assert_eq!(KeyboardLayout::from_index(99), KeyboardLayout::Full104);
+        assert_eq!(
+            KeyboardLayout::parse(" COMPACT_65 "),
+            Some(KeyboardLayout::Compact65)
+        );
+        assert_eq!(
+            KeyboardLayout::parse("compact_75"),
+            Some(KeyboardLayout::Compact75_81)
+        );
     }
 }

@@ -30,19 +30,24 @@ export component KeyboardHeatmap inherits Rectangle {
     /// 入场进度（0 → 1）；为 0 时全部显示成 0 档，变成 1 时颜色 400ms 渐变到真实档位
     in property <float> grow: 1;
 
-    /// 主键区 + 导航区 / 含小键盘的总宽（u），与 layout.rs 一致
-    property <float> width-main: 18.25;
-    property <float> width-full: 22.5;
-    property <float> height-u: 6.25;
+    /// 当前配列的完整宽 / 折叠小键盘后宽 / 总高（u），由 layout.rs 的 LayoutSpec 传入
+    in property <float> width-full: 22.5;
+    in property <float> width-compact: 18.25;
+    in property <float> height-u: 6.25;
+    /// 窄窗口下是否允许自动隐藏小键盘（仅全尺寸为 true）
+    in property <bool> collapsible-numpad: true;
     /// 1u 的上限，宽屏时键盘不会大得发虚
     property <length> max-unit: 60px;
     /// 带小键盘时 1u 至少这么宽，否则隐藏小键盘
     property <length> min-unit-numpad: 34px;
     property <length> gap: Theme.space-4;
 
-    property <bool> show-numpad: root.available-width / root.width-full >= root.min-unit-numpad;
-    property <float> total-u: root.show-numpad ? root.width-full : root.width-main;
-    property <length> unit: min(root.max-unit, root.available-width / root.total-u);
+    /// 全尺寸基准宽（u）：各配列共用同一 1u，切换配列时单键大小保持一致，只变布局
+    property <float> reference-u: root.available-width / 22.5 >= root.min-unit-numpad ? 22.5 : 18.25;
+    property <bool> show-numpad: !root.collapsible-numpad
+        || (root.available-width / root.width-full >= root.min-unit-numpad);
+    property <float> total-u: root.show-numpad ? root.width-full : root.width-compact;
+    property <length> unit: min(root.max-unit, root.available-width / max(root.reference-u, root.total-u));
     property <length> board-width: root.total-u * root.unit - root.gap;
     property <length> offset-x: max(0px, (root.available-width - root.board-width) / 2);
 

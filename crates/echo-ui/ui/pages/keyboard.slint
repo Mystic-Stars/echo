@@ -5,7 +5,7 @@
 
 import { Theme, Layout } from "../theme.slint";
 import {
-    Button, ButtonKind, ScrollView, PageHeader, EmptyState, Card, Label, Icon, Icons, VDivider, SegmentedControl, TabularNumber
+    Button, ButtonKind, ScrollView, PageHeader, EmptyState, Card, Label, Icon, Icons, VDivider, SegmentedControl, TabularNumber, Dropdown
 } from "../components.slint";
 import { KeyboardKey, KeyboardHeatmap, KeyboardHeatLegend } from "../components/keyboard-heatmap.slint";
 import { KeyboardShortcut, KeyboardHour, ShortcutRow, HourBars, MouseStat } from "../components/keyboard-charts.slint";
@@ -27,9 +27,18 @@ export global KeyboardData {
     /// 按键换算句
     in-out property <string> keys-line;
 
+    in-out property <[string]> layout-options;
+    in-out property <int> layout-index;
+    in-out property <float> board-width: 22.5;
+    in-out property <float> board-width-compact: 18.25;
+    in-out property <float> board-height: 6.25;
+    in-out property <bool> collapsible-numpad: true;
+
     in-out property <[KeyboardKey]> keys;
     /// 「最常按 空格 · 18.2%」
     in-out property <string> top-key;
+    /// 紧凑配列下未在当前键盘图显示的按键提示
+    in-out property <string> unmapped-note;
 
     in-out property <[KeyboardShortcut]> shortcuts;
     in-out property <[KeyboardHour]> hours;
@@ -50,6 +59,7 @@ export global KeyboardData {
     in-out property <[string]> allowlist;
     callback edit-shortcut(string, string) -> string;
     callback period-changed(int);
+    callback layout-changed(int);
 }
 
 component ShortcutPager inherits HorizontalLayout {
@@ -298,13 +308,28 @@ export component KeyboardPage {
             spacing: Theme.space-16;
 
             HorizontalLayout {
-                spacing: Theme.space-8;
+                spacing: Theme.space-12;
+                alignment: space-between;
                 Label {
                     text: "按键热力图";
                     style: Theme.heading;
+                    vertical-alignment: center;
                     horizontal-stretch: 1;
                 }
-                KeyboardHeatLegend { }
+                HorizontalLayout {
+                    spacing: Theme.space-12;
+                    cross-axis-alignment: center;
+                    horizontal-stretch: 0;
+                    Dropdown {
+                        subtle: true;
+                        trigger-text: "配列";
+                        items: KeyboardData.layout-options;
+                        current-index <=> KeyboardData.layout-index;
+                        preferred-width: 56px;
+                        selected(i) => { KeyboardData.layout-changed(i); }
+                    }
+                    KeyboardHeatLegend { }
+                }
             }
 
             KeyboardHeatmap {
@@ -313,6 +338,10 @@ export component KeyboardPage {
                 cache-rendering-hint: root.grow >= 1 && self.width <= 4096phx;
                 scrolling: moving.running;
                 keys: KeyboardData.keys;
+                width-full: KeyboardData.board-width;
+                width-compact: KeyboardData.board-width-compact;
+                height-u: KeyboardData.board-height;
+                collapsible-numpad: KeyboardData.collapsible-numpad;
                 available-width: Layout.content-width;
                 grow: root.grow;
             }
@@ -326,7 +355,9 @@ export component KeyboardPage {
                     y: (parent.height - self.height) / 2;
                 }
                 Label {
-                    text: "只统计次数，不记录你输入的内容";
+                    text: KeyboardData.unmapped-note == ""
+                        ? "只统计次数，不记录你输入的内容"
+                        : "只统计次数，不记录你输入的内容 · " + KeyboardData.unmapped-note;
                     style: Theme.caption;
                     color: Theme.text-2;
                     horizontal-stretch: 1;

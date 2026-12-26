@@ -19,6 +19,7 @@ use crate::pages::live::Stored;
 pub struct Job {
     pub anchor: Option<Date>,
     pub record: echo_core::config::Record,
+    pub layout: echo_core::config::KeyboardLayout,
     pub periodic: bool,
     pub period: Period,
     pub day_start: DayStart,
@@ -32,6 +33,7 @@ pub struct Output {
     /// 定时刷新遇到管道超时、落盘竞争或读库失败，保留上次的完整画面。
     pub defer: bool,
     pub period: Period,
+    pub layout: echo_core::config::KeyboardLayout,
     pub view: KeyboardView,
 }
 
@@ -179,7 +181,7 @@ impl Worker {
         }
 
         summary.imported.icons = icons;
-        let mut view = view::build(job.period, today, first, last, &summary);
+        let mut view = view::build(job.period, job.layout, today, first, last, &summary);
         let past = last < today;
         if past {
             view.range_label = if first == last {
@@ -208,6 +210,7 @@ impl Worker {
             archive: (!job.periodic).then_some((first, last, summary.imported)),
             defer,
             period: job.period,
+            layout: job.layout,
             view,
         }
     }
