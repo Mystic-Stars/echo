@@ -2,8 +2,8 @@
 //!
 //! 颜色本身只定义在 `ui/theme.slint`，这里只传「第几个预设」「是不是深色」。
 
-use echo_core::config::{AccentPreset, Appearance, ThemeMode};
-use slint::ComponentHandle;
+use echo_core::config::{AccentPreset, Appearance, ThemeMode, parse_hex_color};
+use slint::{Color, ComponentHandle};
 use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
@@ -51,14 +51,110 @@ pub fn resolve_dark(mode: ThemeMode) -> bool {
     }
 }
 
-/// 应用外观设置（启动时、设置页修改时调用）。
+/// 按 WCAG 相对亮度判断在强调色底上是否应使用深色文字。
+pub fn needs_dark_text((r, g, b): (u8, u8, u8)) -> bool {
+    let channel = |c: u8| -> f64 {
+        let v = f64::from(c) / 255.0;
+        if v <= 0.03928 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let luma = 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+    luma > 0.42
+}
+
+/// 打开 Windows 原生拾色器对话框（`comdlg32.dll::ChooseColorW`），返回选中的 RGB。
+pub fn pick_color_dialog(initial: (u8, u8, u8)) -> Option<(u8, u8, u8)> {
+    #[repr(C)]
+    struct ChooseColorW {
+        l_struct_size: u32,
+        hwnd_owner: isize,
+        h_instance: isize,
+        rgb_result: u32,
+        lp_cust_colors: *mut u32,
+        flags: u32,
+        l_cust_data: isize,
+        lpfn_hook: isize,
+        lp_template_name: *const u16,
+    }
+    #[link(name = "comdlg32")]
+    unsafe extern "system" {
+        fn ChooseColorW(lpcc: *mut ChooseColorW) -> i32;
+    }
+    const CC_RGBINIT: u32 = 0x0000_0001;
+    const CC_FULLOPEN: u32 = 0x0000_0002;
+    let mut cust = [0x00FF_FFFFu32; 16];
+    let init_bgr =
+        u32::from(initial.0) | (u32::from(initial.1) << 8) | (u32::from(initial.2) << 16);
+    let mut cc = ChooseColorW {
+        l_struct_size: size_of::<ChooseColorW>() as u32,
+        hwnd_owner: 0,
+        h_instance: 0,
+        rgb_result: init_bgr,
+        lp_cust_colors: cust.as_mut_ptr(),
+        flags: CC_RGBINIT | CC_FULLOPEN,
+        l_cust_data: 0,
+        lpfn_hook: 0,
+        lp_template_name: std::ptr::null(),
+    };
+    // SAFETY: 结构体按 Win32 CHOOSECOLORW 布局填充，cust 在调用期间有效。
+    let ok = unsafe { ChooseColorW(&raw mut cc) };
+    if ok == 0 {
+        return None;
+    }
+    let r = (cc.rgb_result & 0xFF) as u8;
+    let g = ((cc.rgb_result >> 8) & 0xFF) as u8;
+    let b = ((cc.rgb_result >> 16) & 0xFF) as u8;
+    Some((r, g, b))
+}
+
+/// 应用外观设置（启动时、设置页修改时调用；仅对发生变化的属性写入，避免不必要的整树重排）。
 pub fn apply(ui: &AppWindow, appearance: &Appearance) {
     let theme = ui.global::<Theme>();
-    theme.set_accent_preset(appearance.accent.index() as i32);
+    let preset = appearance.accent.index() as i32;
+    if theme.get_accent_preset() != preset {
+        theme.set_accent_preset(preset);
+    }
+    if let Some(rgb) = appearance
+        .custom_accent
+        .as_deref()
+        .and_then(parse_hex_color)
+    {
+        let color = Color::from_rgb_u8(rgb.0, rgb.1, rgb.2);
+        let dark_text = needs_dark_text(rgb);
+        if !theme.get_use_custom_accent() {
+            theme.set_use_custom_accent(true);
+        }
+        if theme.get_custom_accent_color() != color {
+            theme.set_custom_accent_color(color);
+        }
+        if theme.get_custom_accent_dark_text() != dark_text {
+            theme.set_custom_accent_dark_text(dark_text);
+        }
+    } else if theme.get_use_custom_accent() {
+        theme.set_use_custom_accent(false);
+    }
+
     let dark = resolve_dark(appearance.theme);
-    theme.set_dark(dark);
-    theme.set_system_reduce_motion(system_reduce_motion());
-    window::set_dark_frame(dark);
+    if theme.get_dark() != dark {
+        theme.set_dark(dark);
+        window::set_dark_frame(dark);
+    }
+    let reduce = system_reduce_motion();
+    if theme.get_system_reduce_motion() != reduce {
+        theme.set_system_reduce_motion(reduce);
+    }
+
+    let family = crate::fonts::resolve_family(appearance.font_family.as_deref());
+    if theme.get_font_family().as_str() != family {
+        theme.set_font_family(family.into());
+    }
+    let scale = appearance.font_size.scale();
+    if (theme.get_font_scale() - scale).abs() > 1e-4 {
+        theme.set_font_scale(scale);
+    }
 }
 
 /// 设置页里的序号 ↔ 配置值。顺序与 `SettingsData` 的分段控件一致：浅色 / 深色 / 跟随系统。

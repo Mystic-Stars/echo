@@ -16,7 +16,7 @@ use echo_core::Db;
 use echo_core::daytime::{self, TimeZone};
 use echo_core::import::ImportSummary;
 use echo_core::ipc::{PauseFor, Request, Response};
-use slint::{ComponentHandle, ModelRc, VecModel};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::app::AppCtx;
 use crate::file_dialog::{Pick, choose};
@@ -165,7 +165,20 @@ fn load_from_config(ui: &AppWindow, ctx: &AppCtx) {
     let data = ui.global::<SettingsData>();
     let cfg = ctx.config();
     data.set_accent_index(cfg.appearance.accent.index() as i32);
+    if let Some(rgb) = cfg
+        .appearance
+        .custom_accent
+        .as_deref()
+        .and_then(echo_core::config::parse_hex_color)
+    {
+        data.set_custom_accent_active(true);
+        data.set_custom_accent_hex(echo_core::config::format_hex_color(rgb).into());
+    } else {
+        data.set_custom_accent_active(false);
+    }
+    data.set_custom_accent_error(SharedString::default());
     data.set_theme_index(theme::theme_mode_index(cfg.appearance.theme));
+    data.set_font_size_index(cfg.appearance.font_size.index() as i32);
     let r = &cfg.record;
     data.set_allowlist(r.allowlist_enabled);
     let zones = zone_options(r.time_zone().fixed.map(|offset| offset.0 / 60));
@@ -186,9 +199,72 @@ fn setup_appearance(ui: &AppWindow, ctx: &Rc<AppCtx>) {
     let (weak, c) = (ui.as_weak(), ctx.clone());
     data.on_set_accent(move |i| {
         let Some(ui) = weak.upgrade() else { return };
-        ui.global::<SettingsData>().set_accent_index(i);
-        c.update_config(|cfg| cfg.appearance.accent = theme::accent_from_index(i));
+        let next = theme::accent_from_index(i);
+        if !c.try_update_config(|cfg| {
+            cfg.appearance.accent = next;
+            cfg.appearance.custom_accent = None;
+        }) {
+            return;
+        }
+        let d = ui.global::<SettingsData>();
+        d.set_accent_index(next.index() as i32);
+        d.set_custom_accent_active(false);
+        d.set_custom_accent_error(SharedString::default());
         theme::apply(&ui, &c.config().appearance);
+    });
+
+    let (weak, c) = (ui.as_weak(), ctx.clone());
+    data.on_set_custom_accent(move |hex| {
+        let Some(ui) = weak.upgrade() else { return };
+        let d = ui.global::<SettingsData>();
+        let Some(rgb) = echo_core::config::parse_hex_color(hex.as_str()) else {
+            d.set_custom_accent_error("请输入 6 位十六进制颜色，如 #6366F1".into());
+            return;
+        };
+        let formatted = echo_core::config::format_hex_color(rgb);
+        if !c.try_update_config(|cfg| cfg.appearance.custom_accent = Some(formatted.clone())) {
+            d.set_custom_accent_error("保存失败，请检查配置文件是否可写".into());
+            return;
+        }
+        d.set_custom_accent_active(true);
+        d.set_custom_accent_hex(formatted.into());
+        d.set_custom_accent_error(SharedString::default());
+        theme::apply(&ui, &c.config().appearance);
+    });
+
+    let (weak, c) = (ui.as_weak(), ctx.clone());
+    let picking_color = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    data.on_pick_custom_accent(move || {
+        if picking_color.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let initial = c
+            .config()
+            .appearance
+            .custom_accent
+            .as_deref()
+            .and_then(echo_core::config::parse_hex_color)
+            .unwrap_or((0xF2, 0x7A, 0x3E));
+        let weak = weak.clone();
+        let flag = picking_color.clone();
+        let spawned = std::thread::Builder::new()
+            .name("color-picker".into())
+            .spawn(move || {
+                let picked = theme::pick_color_dialog(initial);
+                flag.store(false, Ordering::Release);
+                if let Some(rgb) = picked {
+                    let formatted = echo_core::config::format_hex_color(rgb);
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = weak.upgrade() {
+                            ui.global::<SettingsData>()
+                                .invoke_set_custom_accent(formatted.into());
+                        }
+                    });
+                }
+            });
+        if spawned.is_err() {
+            picking_color.store(false, Ordering::Release);
+        }
     });
 
     let (weak, c) = (ui.as_weak(), ctx.clone());
@@ -196,6 +272,115 @@ fn setup_appearance(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         let Some(ui) = weak.upgrade() else { return };
         ui.global::<SettingsData>().set_theme_index(i);
         c.update_config(|cfg| cfg.appearance.theme = theme::theme_mode_from_index(i));
+        theme::apply(&ui, &c.config().appearance);
+    });
+
+    // 文本：系统字体（支持搜索过滤）与文字大小
+    let default_label = Rc::new(format!("默认 ({})", crate::fonts::default_family()));
+    let installed = crate::fonts::installed_families();
+    let font_model = Rc::new(VecModel::<SharedString>::default());
+    let visible_fonts: Rc<RefCell<Vec<Option<String>>>> = Rc::new(RefCell::new(Vec::new()));
+    let last_query: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+    data.set_font_options(ModelRc::from(font_model.clone()));
+
+    let apply_font_filter = {
+        let default_label = default_label.clone();
+        let font_model = font_model.clone();
+        let visible_fonts = visible_fonts.clone();
+        let last_query = last_query.clone();
+        move |ui: &AppWindow, saved: Option<&str>, query: &str| {
+            let q = query.trim().to_ascii_lowercase();
+            let need_rebuild = last_query.borrow().as_deref() != Some(q.as_str());
+            if need_rebuild {
+                let mut labels: Vec<SharedString> = Vec::new();
+                let mut entries: Vec<Option<String>> = Vec::new();
+                if q.is_empty() || default_label.to_ascii_lowercase().contains(&q) {
+                    labels.push(SharedString::from(default_label.as_str()));
+                    entries.push(None);
+                }
+                for name in installed {
+                    if q.is_empty() || name.to_ascii_lowercase().contains(&q) {
+                        labels.push(SharedString::from(name.as_str()));
+                        entries.push(Some(name.clone()));
+                    }
+                }
+                font_model.set_vec(labels);
+                *visible_fonts.borrow_mut() = entries;
+                *last_query.borrow_mut() = Some(q);
+            }
+            let current_idx = visible_fonts
+                .borrow()
+                .iter()
+                .position(|entry| match (entry.as_deref(), saved.map(str::trim)) {
+                    (None, None | Some("")) => true,
+                    (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+                    _ => false,
+                })
+                .map_or(-1, |idx| idx as i32);
+            let current_label = saved
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .and_then(|s| {
+                    installed
+                        .iter()
+                        .find(|name| name.eq_ignore_ascii_case(s))
+                        .cloned()
+                })
+                .unwrap_or_else(|| (*default_label).clone());
+            let d = ui.global::<SettingsData>();
+            d.set_font_index(current_idx);
+            d.set_font_label(current_label.into());
+        }
+    };
+    apply_font_filter(ui, ctx.config().appearance.font_family.as_deref(), "");
+
+    data.set_font_size_options(ModelRc::new(VecModel::from(
+        echo_core::config::FontSize::ALL
+            .iter()
+            .map(|s| SharedString::from(s.label()))
+            .collect::<Vec<_>>(),
+    )));
+
+    {
+        let (weak, c, filter) = (ui.as_weak(), ctx.clone(), apply_font_filter.clone());
+        data.on_filter_fonts(move |query| {
+            let Some(ui) = weak.upgrade() else { return };
+            filter(
+                &ui,
+                c.config().appearance.font_family.as_deref(),
+                query.as_str(),
+            );
+        });
+    }
+
+    {
+        let (weak, c, visible, filter) =
+            (ui.as_weak(), ctx.clone(), visible_fonts, apply_font_filter);
+        data.on_set_font(move |i| {
+            let Some(ui) = weak.upgrade() else { return };
+            let next = usize::try_from(i)
+                .ok()
+                .and_then(|idx| visible.borrow().get(idx).cloned())
+                .flatten();
+            if !c.try_update_config(|cfg| cfg.appearance.font_family = next) {
+                filter(&ui, c.config().appearance.font_family.as_deref(), "");
+                return;
+            }
+            filter(&ui, c.config().appearance.font_family.as_deref(), "");
+            theme::apply(&ui, &c.config().appearance);
+        });
+    }
+
+    let (weak, c) = (ui.as_weak(), ctx.clone());
+    data.on_set_font_size(move |i| {
+        let Some(ui) = weak.upgrade() else { return };
+        let prev = c.config().appearance.font_size;
+        let next = echo_core::config::FontSize::from_index(i.max(0) as usize);
+        if !c.try_update_config(|cfg| cfg.appearance.font_size = next) {
+            ui.global::<SettingsData>()
+                .set_font_size_index(prev.index() as i32);
+            return;
+        }
         theme::apply(&ui, &c.config().appearance);
     });
 }

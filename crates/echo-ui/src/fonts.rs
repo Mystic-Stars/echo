@@ -9,7 +9,8 @@
 //! 所以用户只要把官方的 `HarmonyOS_Sans_SC_{Regular,Medium,Bold}.ttf` 放进 `assets/fonts/`，
 //! 重新编译即可自动生效，不需要改任何代码。
 
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::{Arc, OnceLock};
 
 use slint::fontique_011::fontique;
 
@@ -21,6 +22,47 @@ pub const PREFERRED_FAMILY: &str = "HarmonyOS Sans SC";
 pub const FALLBACK_FAMILY: &str = "Microsoft YaHei UI";
 /// 首选字体必须具备的字重。
 const REQUIRED_WEIGHTS: [f32; 3] = [400.0, 500.0, 700.0];
+
+static DEFAULT_FAMILY: OnceLock<&'static str> = OnceLock::new();
+static INSTALLED_FAMILIES: OnceLock<Vec<String>> = OnceLock::new();
+
+/// 启动时 `register()` 决定的内置默认字体家族。
+pub fn default_family() -> &'static str {
+    DEFAULT_FAMILY.get().copied().unwrap_or(FALLBACK_FAMILY)
+}
+
+/// 枚举当前可用的系统与嵌入字体家族名（排除 `@` 开头的竖排字体，去重并按名称排序；进程内缓存一次）。
+pub fn installed_families() -> &'static [String] {
+    INSTALLED_FAMILIES.get_or_init(|| {
+        let mut collection = slint::fontique_011::shared_collection();
+        let mut by_lower: BTreeMap<String, String> = BTreeMap::new();
+        for name in collection.family_names() {
+            let trimmed = name.trim();
+            if trimmed.is_empty() || trimmed.starts_with('@') {
+                continue;
+            }
+            by_lower
+                .entry(trimmed.to_ascii_lowercase())
+                .or_insert_with(|| trimmed.to_string());
+        }
+        by_lower.into_values().collect()
+    })
+}
+
+/// 将配置里的自定义字体解析为实际可用家族名；空值或本机不存在时回退默认字体。
+pub fn resolve_family(custom: Option<&str>) -> &'static str {
+    let Some(raw) = custom.map(str::trim).filter(|s| !s.is_empty()) else {
+        return default_family();
+    };
+    if raw.eq_ignore_ascii_case(default_family()) {
+        return default_family();
+    }
+    installed_families()
+        .iter()
+        .find(|name| name.eq_ignore_ascii_case(raw))
+        .map(String::as_str)
+        .unwrap_or_else(default_family)
+}
 
 /// 注册所有嵌入的字体，返回界面应使用的字体家族名（写入 `Theme.font-family`）。
 ///
@@ -49,6 +91,7 @@ pub fn register() -> &'static str {
     }
 
     let family = choose_family(&weights);
+    let _ = DEFAULT_FAMILY.set(family);
     if family == FALLBACK_FAMILY {
         echo_core::log_info!(
             "{PREFERRED_FAMILY} 不完整（需要 Regular / Medium / Bold），界面使用 {FALLBACK_FAMILY}"

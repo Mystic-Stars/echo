@@ -3,7 +3,7 @@
 
 import { Theme } from "../theme.slint";
 import { ScrollView, PageHeader, Card, Label, Divider, VDivider, Dropdown, Switch, Button, ButtonKind, Icon, Icons, Bobo, BoboPose } from "../components.slint";
-import { SettingsNav, ThemeChoice, SettingRow, AccentSwatch, AppPicker, ConfirmDialog } from "settings-parts.slint";
+import { SettingsNav, ThemeChoice, SettingRow, AccentSwatch, CustomAccentSwatch, AppPicker, ConfirmDialog } from "settings-parts.slint";
 import { DeveloperPanel } from "developer.slint";
 import { MigrationPage, MigrationData } from "migration.slint";
 import { BirthdayPicker, BirthdayData } from "../components/celebrate-birthday.slint";
@@ -23,10 +23,23 @@ export global SettingsData {
     // ---- 外观
     /// 当前强调色预设 0–5（与 AccentPreset::ALL 顺序一致）
     in-out property <int> accent-index;
+    in-out property <bool> custom-accent-active;
+    in-out property <string> custom-accent-hex: "#F27A3E";
+    in-out property <string> custom-accent-error;
     /// 主题：0 浅色 / 1 深色 / 2 跟随系统
     in-out property <int> theme-index: 2;
+    in property <[string]> font-options;
+    in-out property <int> font-index;
+    in-out property <string> font-label;
+    in property <[string]> font-size-options;
+    in-out property <int> font-size-index: 1;
     callback set-accent(index: int);
+    callback set-custom-accent(hex: string);
+    callback pick-custom-accent();
     callback set-theme(index: int);
+    callback set-font(index: int);
+    callback filter-fonts(query: string);
+    callback set-font-size(index: int);
 
     // ---- 记录
     /// 一天的起点：0:00–6:00 每半小时一项，-1 表示配置里是别的值（显示 day-start-text）
@@ -118,6 +131,7 @@ export component SettingsPage {
     in property <bool> active;
 
     property <[string]> accent-names: ["杏橘", "薄荷", "晴空", "莓果", "琥珀", "石墨"];
+    property <bool> custom-accent-open;
     property <[string]> day-starts: [
         "0:00", "0:30", "1:00", "1:30", "2:00", "2:30", "3:00",
         "3:30", "4:00", "4:30", "5:00", "5:30", "6:00"
@@ -180,15 +194,111 @@ export component SettingsPage {
                         }
                         SettingRow {
                             title: "强调色";
-                            description: root.accent-names[SettingsData.accent-index] + " · 用于导航、按钮和图表";
+                            description: (SettingsData.custom-accent-active
+                                ? "自定义 " + SettingsData.custom-accent-hex
+                                : root.accent-names[SettingsData.accent-index]) + " · 用于导航、按钮和图表";
                             HorizontalLayout {
                                 spacing: Theme.space-8;
                                 for name[i] in root.accent-names: AccentSwatch {
                                     index: i;
                                     name: name;
-                                    selected: SettingsData.accent-index == i;
-                                    clicked => { SettingsData.set-accent(i); }
+                                    selected: !SettingsData.custom-accent-active && SettingsData.accent-index == i;
+                                    clicked => {
+                                        root.custom-accent-open = false;
+                                        SettingsData.set-accent(i);
+                                    }
                                 }
+                                CustomAccentSwatch {
+                                    selected: SettingsData.custom-accent-active;
+                                    fill: Theme.custom-accent-color;
+                                    clicked => { root.custom-accent-open = !root.custom-accent-open; }
+                                }
+                            }
+                        }
+                        if root.custom-accent-open || SettingsData.custom-accent-active: VerticalLayout {
+                            spacing: Theme.space-8;
+                            HorizontalLayout {
+                                spacing: Theme.space-8;
+                                cross-axis-alignment: center;
+                                Rectangle {
+                                    width: 24px;
+                                    height: 24px;
+                                    border-radius: Theme.radius-sm;
+                                    background: SettingsData.custom-accent-active ? Theme.custom-accent-color : Theme.accent;
+                                    border-width: 1px;
+                                    border-color: Theme.border-strong;
+                                }
+                                Rectangle {
+                                    width: 132px;
+                                    height: Theme.control-height;
+                                    background: Theme.surface-2;
+                                    border-radius: Theme.radius-sm;
+                                    border-width: 1px;
+                                    border-color: hex-input.has-focus ? Theme.accent : Theme.border-strong;
+                                    hex-input := TextInput {
+                                        x: Theme.space-8;
+                                        width: parent.width - 2 * Theme.space-8;
+                                        height: 100%;
+                                        single-line: true;
+                                        text <=> SettingsData.custom-accent-hex;
+                                        color: Theme.text;
+                                        font-family: Theme.font-family;
+                                        font-size: Theme.body.size;
+                                        vertical-alignment: center;
+                                        accessible-label: "自定义强调色十六进制值";
+                                        edited => { SettingsData.custom-accent-error = ""; }
+                                        accepted => { SettingsData.set-custom-accent(self.text); }
+                                    }
+                                }
+                                Button {
+                                    text: "应用";
+                                    clicked => { SettingsData.set-custom-accent(hex-input.text); }
+                                }
+                                Button {
+                                    text: "拾色器";
+                                    kind: ButtonKind.secondary;
+                                    clicked => { SettingsData.pick-custom-accent(); }
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                            }
+                            if SettingsData.custom-accent-error != "": Label {
+                                text: SettingsData.custom-accent-error;
+                                style: Theme.caption;
+                                color: Theme.danger;
+                            }
+                        }
+                    }
+
+                    // ------------------------------------------------ 文本
+                    if root.section == 0: Card {
+                        flat: true;
+                        title: "文本";
+                        spacing: 0;
+                        SettingRow {
+                            title: "字体";
+                            description: "界面显示使用的字体";
+                            Dropdown {
+                                width: 210px;
+                                horizontal-stretch: 0;
+                                searchable: true;
+                                search-placeholder: "搜索字体";
+                                selected-text: SettingsData.font-label;
+                                items: SettingsData.font-options;
+                                current-index <=> SettingsData.font-index;
+                                search-changed(q) => { SettingsData.filter-fonts(q); }
+                                selected(i) => { SettingsData.set-font(i); }
+                            }
+                        }
+                        Divider { }
+                        SettingRow {
+                            title: "文字大小";
+                            description: "调整界面文字的显示比例";
+                            Dropdown {
+                                width: 210px;
+                                horizontal-stretch: 0;
+                                items: SettingsData.font-size-options;
+                                current-index <=> SettingsData.font-size-index;
+                                selected(i) => { SettingsData.set-font-size(i); }
                             }
                         }
                     }
