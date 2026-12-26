@@ -79,7 +79,7 @@ export component Dropdown {
                 : (root.current-index >= 0 && root.current-index < root.items.length
                     ? root.items[root.current-index] : root.placeholder);
             color: root.current-index >= 0 && root.current-index < root.items.length
-                ? (root.subtle && !ta.has-hover && !popup.is-open ? Theme.text-3 : Theme.text)
+                ? (root.subtle && !ta.has-hover && !popup.is-open ? Theme.text-2 : Theme.text)
                 : Theme.text-3;
             horizontal-alignment: root.subtle ? right : left;
             animate color { duration: Theme.dur-micro; easing: Theme.ease; }
@@ -87,7 +87,7 @@ export component Dropdown {
         Icon {
             source: Icons.chevron-down;
             size: root.subtle ? 12px : Theme.icon-size-sm;
-            color: root.subtle && !ta.has-hover && !popup.is-open ? Theme.text-3 : Theme.text-2;
+            color: Theme.text-2;
         }
     }
 

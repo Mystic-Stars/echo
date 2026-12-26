@@ -57,6 +57,17 @@ impl AppCtx {
         self.save_config(&cfg)
     }
 
+    /// 修改配置：仅在成功写回 config.toml 后更新内存配置，失败时保留原配置。
+    pub fn try_update_config(&self, f: impl FnOnce(&mut Config)) -> bool {
+        let mut next = self.config().clone();
+        f(&mut next);
+        if !self.save_config(&next) {
+            return false;
+        }
+        self.config.replace(next);
+        true
+    }
+
     /// 记录范围和时区必须与后台一致，保存失败时继续使用上一次的配置。
     pub fn update_record(&self, f: impl FnOnce(&mut echo_core::config::Record)) -> bool {
         let mut next = self.config().clone();

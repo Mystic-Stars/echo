@@ -84,10 +84,18 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         let weak = Rc::downgrade(&state);
         d.on_layout_changed(move |i| {
             if let Some(state) = weak.upgrade() {
+                let prev = state.layout();
                 let layout = KeyboardLayout::from_index(i.max(0) as usize);
-                state
+                if !state
                     .ctx
-                    .update_config(|c| c.appearance.keyboard_layout = layout);
+                    .try_update_config(|c| c.appearance.keyboard_layout = layout)
+                {
+                    if let Some(ui) = state.ui.upgrade() {
+                        ui.global::<KeyboardData>()
+                            .set_layout_index(prev.index() as i32);
+                    }
+                    return;
+                }
                 state.refresh(false);
             }
         });
