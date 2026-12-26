@@ -17,11 +17,18 @@ export component Dropdown {
     in-out property <int> current-index;
     in property <string> placeholder: "请选择";
     in property <bool> enabled: true;
+    /// 弹出菜单顶部带搜索框（适用于系统字体等长列表），搜索筛选由调用方通过 `search-changed` 驱动
+    in property <bool> searchable: false;
+    in property <string> search-placeholder: "搜索";
+    /// 可选：触发器固定显示的当前选中文本（搜索过滤列表时避免触发器随过滤结果跳变）
+    in property <string> selected-text: "";
     callback selected(index: int);
+    callback search-changed(text: string);
 
-    property <int> visible-rows: min(9, root.items.length);
+    property <int> visible-rows: max(1, min(9, root.items.length));
     property <length> row-height: Theme.control-height;
     property <length> menu-pad: Theme.space-4;
+    property <length> search-height: root.searchable ? root.row-height + Theme.space-4 : 0px;
     /// 给菜单阴影留出的透明边距
     property <length> shadow-room: 16px;
 
@@ -31,10 +38,14 @@ export component Dropdown {
     opacity: root.enabled ? 1 : Theme.disabled-opacity;
 
     accessible-role: combobox;
-    accessible-value: root.current-index >= 0 && root.current-index < root.items.length
-        ? root.items[root.current-index] : "";
+    accessible-value: root.selected-text != ""
+        ? root.selected-text
+        : (root.current-index >= 0 && root.current-index < root.items.length
+            ? root.items[root.current-index] : "");
     accessible-enabled: root.enabled;
     accessible-action-default => { root.show-menu(); }
+
+    property <string> search-query;
 
     function choose(i: int) {
         if (i < 0 || i >= root.items.length) { return; }
@@ -45,7 +56,12 @@ export component Dropdown {
     }
 
     function show-menu() {
-        if (!root.enabled || root.items.length == 0) { return; }
+        if (!root.enabled) { return; }
+        if (!root.searchable && root.items.length == 0) { return; }
+        if (root.searchable) {
+            root.search-query = "";
+            root.search-changed("");
+        }
         popup.show();
     }
 
@@ -66,9 +82,11 @@ export component Dropdown {
         Label {
             horizontal-stretch: 1;
             overflow: elide;
-            text: root.current-index >= 0 && root.current-index < root.items.length
-                ? root.items[root.current-index] : root.placeholder;
-            color: root.current-index >= 0 && root.current-index < root.items.length
+            text: root.selected-text != ""
+                ? root.selected-text
+                : (root.current-index >= 0 && root.current-index < root.items.length
+                    ? root.items[root.current-index] : root.placeholder);
+            color: root.selected-text != "" || (root.current-index >= 0 && root.current-index < root.items.length)
                 ? Theme.text : Theme.text-3;
         }
         Icon {
@@ -99,7 +117,7 @@ export component Dropdown {
         x: -root.shadow-room;
         y: root.height + Theme.space-4 - root.shadow-room;
         width: root.width + 2 * root.shadow-room;
-        height: root.visible-rows * root.row-height + 2 * root.menu-pad + 2 * root.shadow-room;
+        height: root.search-height + root.visible-rows * root.row-height + 2 * root.menu-pad + 2 * root.shadow-room;
         close-policy: close-on-click-outside;
 
 
@@ -127,9 +145,68 @@ export component Dropdown {
                 drop-shadow-color: Theme.shadow-pop-2.color;
             }
 
-            ScrollView {
+            if root.searchable: Rectangle {
                 x: root.menu-pad;
                 y: root.menu-pad;
+                width: parent.width - 2 * root.menu-pad;
+                height: root.row-height;
+                border-radius: Theme.radius-sm;
+                border-width: 1px;
+                border-color: search-input.has-focus ? Theme.accent : Theme.border-strong;
+                background: Theme.surface-2;
+
+                HorizontalLayout {
+                    padding-left: Theme.space-8;
+                    padding-right: Theme.space-8;
+                    spacing: Theme.space-8;
+                    cross-axis-alignment: center;
+
+                    Icon {
+                        source: Icons.search;
+                        size: Theme.icon-size-sm;
+                        color: Theme.text-2;
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 100%;
+                        search-input := TextInput {
+                            width: 100%;
+                            height: 100%;
+                            single-line: true;
+                            text <=> root.search-query;
+                            color: Theme.text;
+                            font-family: Theme.font-family;
+                            font-size: Theme.body.size;
+                            vertical-alignment: center;
+                            accessible-label: root.search-placeholder;
+                            edited => { root.search-changed(self.text); }
+                        }
+                        if search-input.text == "": Label {
+                            text: root.search-placeholder;
+                            color: Theme.text-3;
+                            height: 100%;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            if root.searchable && root.items.length == 0: Label {
+                x: root.menu-pad;
+                y: root.menu-pad + root.search-height;
+                width: parent.width - 2 * root.menu-pad;
+                height: root.row-height;
+                text: "没有匹配的选项";
+                style: Theme.caption;
+                color: Theme.text-3;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            ScrollView {
+                visible: root.items.length > 0;
+                x: root.menu-pad;
+                y: root.menu-pad + root.search-height;
                 width: parent.width - 2 * root.menu-pad;
                 height: root.visible-rows * root.row-height;
                 inset-x: 0px;

@@ -269,6 +269,68 @@ export component AccentSwatch {
     Tooltip { text: root.name; active: ta.has-hover; }
 }
 
+/// 第七个自定义强调色圆点：未启用时显示「+」，启用后展示当前自定义色与选中外环。
+export component CustomAccentSwatch {
+    in property <bool> selected;
+    in property <color> fill;
+    callback clicked();
+
+    width: 32px;
+    height: 32px;
+
+    accessible-role: radio-button;
+    accessible-label: "自定义强调色";
+    accessible-checked: root.selected;
+    accessible-checkable: true;
+    accessible-action-default => { root.clicked(); }
+
+    Rectangle {
+        border-radius: self.height / 2;
+        border-width: root.selected ? 2px : 0px;
+        border-color: root.fill;
+    }
+
+    Rectangle {
+        x: ta.pressed ? 5px : root.selected ? 4px : ta.has-hover ? 0px : 2px;
+        y: self.x;
+        width: parent.width - 2 * self.x;
+        height: self.width;
+        border-radius: self.height / 2;
+        background: root.selected ? root.fill : Theme.surface-2;
+        border-width: root.selected ? 0px : 1px;
+        border-color: ta.has-hover ? Theme.text-2 : Theme.border-strong;
+        animate x { duration: Theme.move-fast; easing: Theme.ease; }
+
+        if root.selected: Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            source: Icons.check;
+            size: 14px;
+            color: Theme.on-accent;
+        }
+        if !root.selected: Text {
+            width: 100%;
+            height: 100%;
+            text: "+";
+            font-size: 16px;
+            font-weight: Theme.weight-semibold;
+            color: Theme.text-2;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    focus := KeyboardFocus {
+        activated => { root.clicked(); }
+    }
+    FocusRing { show: focus.show-ring; radius: root.height / 2; }
+    Tooltip { text: "自定义"; active: ta.has-hover; }
+}
+
 /// 应用名首字的小方块（颜色与图表里同一应用一致）。
 export component AppBadge {
     in property <int> app-id;
