@@ -51,7 +51,7 @@ fn load_state(db: &Db) -> Result<EvalState> {
 fn input_sum(conn: &Connection, from: i64, to: Option<i64>) -> Result<InputCounts> {
     let to = to.unwrap_or(i64::MAX);
     let r = TimeRange::new(from, to);
-    stats::input_totals(conn, r)
+    stats::input_totals_local(conn, r)
 }
 
 /// 本次评估要用到的数据，惰性计算。

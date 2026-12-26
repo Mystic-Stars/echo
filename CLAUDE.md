@@ -12,7 +12,7 @@ Windows 上的数字生活日记。Slogan：**你和 Windows 的每一天，都�
 - **只用原生 Rust，不用 Tauri / WebView / Electron**。界面用 Slint；后台 daemon 直接调 Win32（`windows-sys`），不引入 tokio。
 - 只支持 Windows（Win10 1903+）。
 - 极致轻量：daemon 常驻内存 < 8 MB；界面是独立进程，按需启动，关闭即退出。
-- 隐私：按键只计数，不记录内容和顺序；数据只存本地，唯一联网是可关闭的检查更新（只请求 GitHub Releases）。
+- 隐私：按键只计数，不记录内容和顺序；数据默认只存本地。联网仅用于可关闭的检查更新（只请求 GitHub Releases），以及用户主动开启的多端同步（WebDAV，设置 → 多端同步）。
 - **必须安装使用**（Inno Setup，按用户安装），不做免安装版。
 - **UI 完全自绘**，不走 Windows 原生视觉（不用 Fluent / Mica），但窗口行为遵循 Windows 习惯。风格是**现代、精致、温暖、克制的俏皮**：界面要像一款高质量的现代桌面软件，温暖只来自暖色调、波波和文案。
   - 两条红线：不要「AI 味」（蓝紫渐变、玻璃拟态、发光），也不要「山寨味」（手绘描边、涂鸦、卡通字体）。
@@ -55,6 +55,7 @@ scripts/gen-image.sh <输出.png> <prompt文件> design/mascot/bobo-reference-sh
 
 ```
 crates/echo-core     纯逻辑（数据库、统计、换算、成就、配置、IPC 协议），可单元测试
+crates/echo-sync     多端同步（因果合并文档、可移植快照、10 种存储渠道、快照回滚、DPAPI 凭据、同步服务）
 crates/echo-daemon   后台采集 + 托盘 + 提醒（EchoDaemon.exe，windows 子系统）
 crates/echo-ui       Slint 界面（Echo.exe）
 tools/icon-gen/      独立的图标、插画和安装向导资源生成工具
@@ -69,4 +70,4 @@ docs/                方案文档
 
 - 提交信息：`type(scope): 描述`，type 取 feat / fix / refactor / docs / chore / test。
 - 代码里不写字面色值，一律使用 `Theme` 里的 token。
-- 任何改动都不能记录按键内容或顺序，也不能引入网络请求（可关闭的检查更新除外）。
+- 任何改动都不能记录按键内容或顺序，也不能引入网络请求（可关闭的检查更新和用户主动开启的多端同步除外）。

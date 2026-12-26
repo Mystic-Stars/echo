@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/echo-core", "crates/echo-daemon", "crates/echo-ui"]
+members = ["crates/echo-core", "crates/echo-daemon", "crates/echo-ui", "crates/echo-sync"]
 # 技术验证和资源工具是独立项目，不并入 workspace
 exclude = ["spikes", "tools"]
 
@@ -15,6 +15,7 @@ publish = false
 # 全部依赖在这里统一声明版本，各 crate 用 `xxx.workspace = true` 引用，不要再改这里的版本。
 [workspace.dependencies]
 echo-core = { path = "crates/echo-core" }
+echo-sync = { path = "crates/echo-sync" }
 
 # 界面（仅 echo-ui）。slint 1.19 要求 Rust 1.95，当前工具链是 1.94，先固定在 1.18.x。
 slint = "~1.18.1"
@@ -29,7 +30,10 @@ windows-sys = { version = "0.101.0", features = [
   "Win32_Graphics_Dwm",
   "Win32_Graphics_Gdi",
   "Win32_Networking_WinHttp",
+  "Win32_Networking_WinInet",
+  "Win32_NetworkManagement_WNet",
   "Win32_Security",
+  "Win32_Security_Cryptography",
   "Win32_Storage_FileSystem",
   "Win32_System_Com",
   "Win32_System_Console",
@@ -77,6 +81,12 @@ chrono-tz = "0.10"
 toml = "1.2.3"
 # 检查更新：校验下载的安装包（echo-ui）
 sha2 = "0.10.9"
+sha1 = "0.10.6"
+md-5 = "0.10.6"
+hmac = "0.12.1"
+aes = "0.8.4"
+rsa = { version = "0.9.6", features = ["sha2", "pem"] }
+rand_core = "0.6.4"
 time = { version = "0.3.55", features = ["local-offset", "formatting", "macros"] }
 
 [workspace.lints.rust]

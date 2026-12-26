@@ -388,6 +388,10 @@ impl Daemon {
                 self.data_reset();
                 (Response::Ok, false)
             }
+            Request::SyncNow => {
+                self.sync_worker.wake();
+                (Response::Ok, false)
+            }
             Request::Status => (
                 Response::Status(DaemonStatus {
                     version: env!("CARGO_PKG_VERSION").into(),
@@ -495,6 +499,7 @@ mod tests {
             std::ptr::null_mut(),
             echo_core::Db::open_in_memory().unwrap(),
             Config::default(),
+            Default::default(),
             Default::default(),
         )
     }

@@ -103,6 +103,8 @@ pub enum Request {
     BeginMaintenance,
     /// UI 释放维护锁后刷新缓存，恢复先前的采集状态。可重试。
     EndMaintenance,
+    /// 尽快让后台同步线程执行一次多端同步（设置页「立即同步」，或刚保存同步配置）
+    SyncNow,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -327,6 +329,7 @@ mod tests {
             Request::DataReset,
             Request::BeginMaintenance,
             Request::EndMaintenance,
+            Request::SyncNow,
         ] {
             assert_eq!(Request::from_line(&req.to_line()).unwrap(), req);
         }

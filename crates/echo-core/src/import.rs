@@ -131,6 +131,20 @@ struct Tables {
     achievement: Vec<AchievementRow>,
     ritual_log: Vec<RitualRow>,
     notification_log: Vec<NotificationRow>,
+    /// 多端同步副本：由同步服务派生，导出时保留完整数据，但合并导入时不直接写回，
+    /// 只接受该键存在，避免带同步数据的导出文件被拒绝。
+    #[serde(default)]
+    sync_device: Vec<serde_json::Value>,
+    #[serde(default)]
+    sync_day: Vec<serde_json::Value>,
+    #[serde(default)]
+    sync_focus: Vec<serde_json::Value>,
+    #[serde(default)]
+    sync_input: Vec<serde_json::Value>,
+    #[serde(default)]
+    sync_key_hour: Vec<serde_json::Value>,
+    #[serde(default)]
+    sync_shortcut: Vec<serde_json::Value>,
     meta: Vec<MetaRow>,
 }
 
@@ -307,6 +321,14 @@ impl Export {
                     d.year() >= 1970 && d <= tomorrow && crate::daytime::day_key(d) == s
                 })
         };
+        let _sync_tables = (
+            &t.sync_device,
+            &t.sync_day,
+            &t.sync_focus,
+            &t.sync_input,
+            &t.sync_key_hour,
+            &t.sync_shortcut,
+        );
         check(
             self.app == "Echo" && ts(self.exported_at),
             "文件来源或导出时间无效",

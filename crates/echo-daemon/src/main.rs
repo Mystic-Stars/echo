@@ -26,6 +26,7 @@ mod recorder;
 mod rituals;
 mod scheduler;
 mod security;
+mod sync;
 mod toast;
 mod tray;
 mod tz;
@@ -156,7 +157,7 @@ fn run() -> i32 {
         echo_core::log_error!("创建窗口失败");
         return 1;
     };
-    DAEMON.with(|c| *c.borrow_mut() = Some(Daemon::new(hwnd, db, config, config_path)));
+    DAEMON.with(|c| *c.borrow_mut() = Some(Daemon::new(hwnd, db, config, config_path, db_path)));
     with_daemon(|d| d.start());
 
     let handles = with_daemon(|d| d.pipe.as_ref().map(|p| p.handles()).unwrap_or_default())
@@ -298,6 +299,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     d.on_time_change();
                 }
             });
+        }
+        sync::WM_APP_SYNC_RELOAD => {
+            // 多端同步合并后改写了 config.toml：重新读取设置。
+            with_daemon(|d| d.reload_config());
+            return 0;
         }
         _ => {
             if msg != 0 && msg == TASKBAR_CREATED.with(|c| c.get()) {

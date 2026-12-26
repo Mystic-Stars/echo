@@ -119,6 +119,7 @@ mod tests {
             Db::open_in_memory().unwrap(),
             Default::default(),
             Default::default(),
+            Default::default(),
         );
         // 保证测试不读取实际前台应用。
         d.rec.set_locked(true, now_unix());

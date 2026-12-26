@@ -188,6 +188,13 @@ CREATE TABLE import_day  (kind TEXT, day TEXT, batch INTEGER REFERENCES import_b
                           payload TEXT, PRIMARY KEY (kind, day));
 CREATE TABLE import_icon (batch INTEGER REFERENCES import_batch(id) ON DELETE CASCADE,
                           app TEXT, png BLOB, PRIMARY KEY (batch, app));
+-- v4 多端同步副本（来自其他设备的每日汇总；查询与上面的表 UNION 合并）
+CREATE TABLE sync_device  (device TEXT PRIMARY KEY, last_seen INTEGER NOT NULL);
+CREATE TABLE sync_day     (device TEXT, day TEXT, hash TEXT, layout TEXT, PRIMARY KEY (device, day));
+CREATE TABLE sync_focus   (device TEXT, day TEXT, app_id INTEGER, start_ts INTEGER, end_ts INTEGER);
+CREATE TABLE sync_input   (device TEXT, day TEXT, app_id INTEGER, minute_ts INTEGER, keys INTEGER, lclick INTEGER, rclick INTEGER, mclick INTEGER, scroll INTEGER, mouse_mm INTEGER);
+CREATE TABLE sync_key_hour(device TEXT, day TEXT, hour_ts INTEGER, vk INTEGER, count INTEGER);
+CREATE TABLE sync_shortcut(device TEXT, day TEXT, combo TEXT, count INTEGER);
 ```
 
 估算：每天几千行，一年下来在 30 MB 以内。超过 90 天的 `input_minute` 可以压缩成小时粒度（可选）。
@@ -225,5 +232,6 @@ CREATE TABLE import_icon (batch INTEGER REFERENCES import_batch(id) ON DELETE CA
 其他系统集成：
 
 - **单实例**：用命名 Mutex。
-- **更新**：唯一的联网功能，可在「设置 → 通用 → 自动更新」关闭。daemon 开机 10 分钟后、之后每 6 小时启动一次 `Echo.exe --update-check`（不开窗口），它按 `update.json` 节流到约一天一次，用 WinHTTP 请求 GitHub `releases/latest`（`echo_core::update`）。发现新版本、允许自动安装、主窗口没打开、且是安装版时：下载 `Echo-Setup-<版本>.exe` 到 `%TEMP%\Echo-update`，按 GitHub 资源的 `digest` 校验 SHA-256，再以 `/VERYSILENT` 运行；同一版本只自动尝试一次。设置页「关于」可手动检查并「立即更新」（`/SILENT /relaunch=1`，装完重新打开界面）。不上传任何记录。
+- **多端同步（可选）**：`crates/echo-sync` 实现因果合并文档（`SyncDocument`）、便携快照（`config` 部分字段 + 成就 + 每台设备每日汇总）、同步前快照与回滚（`snapshots.rs`）、DPAPI 加密凭据与状态文件，以及 10 种存储渠道适配（`providers/`）：WebDAV 标准（公开快照 `echo-sync.json` + 条件写入日志 `echo-webdav-state.json`）、WebDAV 兼容模式，以及阿里云盘、夸克网盘、天翼云盘、中国移动云盘、腾讯微云、FTP、FTPS、SMB（后 9 种统一走每台设备 `<actor>.a/b.json` 轮换槽）。daemon 的后台线程（`echo-daemon/src/sync.rs`）每 120 秒或收到 `Request::SyncNow` 时调用 `echo_sync::service::sync_now`；合并到的其他设备每日汇总写入 `sync_focus` / `sync_input` / `sync_key_hour` / `sync_shortcut`，`echo_core::stats` 查询自动 UNION，本机自己的记录只上传不写入 `sync_*`。设置页「多端同步」分组包含存储服务显示与更改、二级渠道列表的「配置」入口、三级服务商配置弹窗（只读预览 / 保存并启用）、同步状态 / 立即同步 / 停用、自动同步，以及同步前快照与一键回滚；预览 / 同步共用按数据目录隔离的命名互斥锁。详细设计见 [SYNC.md](SYNC.md)。默认不启用，保持离线、无账号、无遥测。
+- **更新**：默认的另一项联网功能，可在「设置 → 通用 → 自动更新」关闭。daemon 开机 10 分钟后、之后每 6 小时启动一次 `Echo.exe --update-check`（不开窗口），它按 `update.json` 节流到约一天一次，用 WinHTTP 请求 GitHub `releases/latest`（`echo_core::update`）。发现新版本、允许自动安装、主窗口没打开、且是安装版时：下载 `Echo-Setup-<版本>.exe` 到 `%TEMP%\Echo-update`，按 GitHub 资源的 `digest` 校验 SHA-256，再以 `/VERYSILENT` 运行；同一版本只自动尝试一次。设置页「关于」可手动检查并「立即更新」（`/SILENT /relaunch=1`，装完重新打开界面）。不上传任何记录。
 - **发版**：推送 `v*` 标签触发 `.github/workflows/release.yml`：校验标签与 `Cargo.toml` 版本一致 → release 构建 → Inno Setup 打包 → 创建 Release（安装包 + `SHA256SUMS.txt`）→ 重新部署官网。版本号用 `scripts/release.ps1 <版本>` 修改并打标签。

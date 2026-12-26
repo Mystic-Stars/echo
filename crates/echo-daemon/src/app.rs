@@ -27,6 +27,7 @@ use crate::input::InputTracker;
 use crate::pipe::PipeServer;
 use crate::recorder::Recorder;
 use crate::scheduler::Scheduler;
+use crate::sync::SyncWorker;
 use crate::toast::Toaster;
 use crate::tray::{Tray, format_duration};
 use crate::tz::Win32Tz;
@@ -78,13 +79,16 @@ pub struct Daemon {
     pub quitting: bool,
     /// 下一次启动后台检查更新的时间（Unix 秒）
     next_update_check: i64,
+    /// 多端同步后台线程
+    pub sync_worker: SyncWorker,
 }
 
 impl Daemon {
-    pub fn new(hwnd: HWND, db: Db, config: Config, config_path: PathBuf) -> Self {
+    pub fn new(hwnd: HWND, db: Db, config: Config, config_path: PathBuf, db_path: PathBuf) -> Self {
         let now = now_unix();
         let mut rec = Recorder::new(config.day_start());
         rec.set_shortcuts(&config.record.shortcuts);
+        let sync_worker = SyncWorker::start(hwnd, config_path.clone(), db_path);
         Daemon {
             hwnd,
             own_pid: std::process::id(),
@@ -118,6 +122,7 @@ impl Daemon {
             quitting: false,
             // 开机后先等 10 分钟，不和登录时的其他程序抢资源
             next_update_check: now + UPDATE_FIRST_DELAY,
+            sync_worker,
         }
     }
 

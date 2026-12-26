@@ -153,9 +153,17 @@ fn page_of(name: &str) -> Option<Page> {
         "screen" => Page::Screen,
         "keyboard" => Page::Keyboard,
         "notifications" => Page::Notifications,
-        "settings" | "settings-record" | "settings-privacy" | "settings-about" | "developer" => {
-            Page::Settings
-        }
+        "settings"
+        | "settings-record"
+        | "settings-sync"
+        | "settings-sync-edit"
+        | "settings-sync-quark"
+        | "settings-sync-snapshots"
+        | "settings-sync-provider-picker"
+        | "settings-sync-browser-login"
+        | "settings-privacy"
+        | "settings-about"
+        | "developer" => Page::Settings,
         "achievements" => Page::Achievements,
         "report" => Page::Report,
         _ => return None,
@@ -246,12 +254,18 @@ fn run(a: &Args) -> Result<(), String> {
             ui.global::<SettingsData>()
                 .set_section(match name.as_str() {
                     "settings-record" => 1,
-                    "settings-privacy" => 2,
-                    "settings-about" => 3,
+                    "settings-sync"
+                    | "settings-sync-edit"
+                    | "settings-sync-quark"
+                    | "settings-sync-snapshots"
+                    | "settings-sync-provider-picker"
+                    | "settings-sync-browser-login" => 2,
+                    "settings-privacy" => 3,
+                    "settings-about" => 4,
                     "developer" => {
                         let dev = ui.global::<DeveloperData>();
                         dev.set_enabled(true);
-                        4
+                        5
                     }
                     _ => 0,
                 });
@@ -262,6 +276,31 @@ fn run(a: &Args) -> Result<(), String> {
             ui.global::<Router>().invoke_go(page);
         }
         pump(900);
+        match name.as_str() {
+            "settings-sync-edit" => {
+                ui.global::<SettingsData>().set_sync_editing(true);
+            }
+            "settings-sync-quark" => {
+                ui.global::<SettingsData>()
+                    .invoke_sync_configure_provider(3);
+            }
+            "settings-sync-snapshots" => {
+                ui.global::<SettingsData>().invoke_sync_open_snapshots();
+            }
+            "settings-sync-browser-login" => {
+                ui.global::<SettingsData>()
+                    .invoke_sync_configure_provider(3);
+                let d = ui.global::<SettingsData>();
+                d.set_sync_login_busy(true);
+                d.set_sync_login_text("已打开默认浏览器，请在浏览器中确认夸克授权…".into());
+            }
+            "settings-sync-provider-picker" => {
+                ui.global::<SettingsData>()
+                    .invoke_sync_open_provider_picker();
+            }
+            _ => {}
+        }
+        pump(350);
         let shot = ui.window().take_snapshot().map_err(|e| e.to_string())?;
         let path = a.out.join(format!("{name}.png"));
         crate::pages::report::png_out::write_rgb(
@@ -355,8 +394,8 @@ mod tests {
             .on_set_theme(move |i| selected.set(i));
         click(740., 200.);
         assert_eq!(chosen.get(), 1);
-        click(150., 312.);
-        assert_eq!(ui.global::<SettingsData>().get_section(), 4);
+        click(150., 356.);
+        assert_eq!(ui.global::<SettingsData>().get_section(), 5);
         let dev = ui.global::<DeveloperData>();
         assert!(!dev.get_enabled());
         click(1148., 140.);

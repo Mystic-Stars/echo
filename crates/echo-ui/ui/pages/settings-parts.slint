@@ -2,7 +2,7 @@
 // 只被 pages/settings.slint 使用。
 
 import { Theme } from "../theme.slint";
-import { Label, Icon, Icons, Divider, Button, ButtonKind, Tooltip, FocusRing, KeyboardFocus } from "../components.slint";
+import { Label, Icon, Icons, Divider, Button, ButtonKind, Tooltip, FocusRing, KeyboardFocus, ScrollView } from "../components.slint";
 
 /// 可以加入统计名单的应用（来自数据库的 app 表，按最近使用排序）。
 export struct AppChoice {
@@ -24,8 +24,8 @@ export global AppPickerData {
 /// 常驻分类栏。Tab 聚焦后可以通过上下键切换。
 export component SettingsNav {
     in-out property <int> current;
-    property <[string]> labels: ["外观与通用", "记录", "隐私与数据", "关于 Echo", "开发者"];
-    property <[image]> icons: [Icons.sun, Icons.clock, Icons.eye, Icons.info, Icons.code];
+    property <[string]> labels: ["外观与通用", "记录", "多端同步", "隐私与数据", "关于 Echo", "开发者"];
+    property <[image]> icons: [Icons.sun, Icons.clock, Icons.refresh-cw, Icons.eye, Icons.info, Icons.code];
     accessible-role: tab-list;
     height: root.labels.length * 44px - 4px;
 
@@ -186,6 +186,62 @@ export component ThemeChoice {
     FocusRing { show: keys.show-ring; }
 }
 
+
+/// 设置页里的单行输入框：外观与搜索框一致，支持密码遮挡。
+export component SettingsTextField {
+    in property <string> placeholder;
+    in-out property <string> text;
+    in property <bool> password;
+    in property <bool> enabled: true;
+    in property <string> field-name;
+    in-out property <bool> has-focus: input.has-focus;
+
+    height: Theme.control-height;
+    horizontal-stretch: 1;
+    min-width: 160px;
+    opacity: root.enabled ? 1 : Theme.disabled-opacity;
+
+    Rectangle {
+        border-radius: Theme.radius-sm;
+        border-width: 1px;
+        border-color: input.has-focus ? Theme.accent : Theme.border-strong;
+        background: Theme.surface;
+        animate border-color { duration: Theme.dur-micro; easing: Theme.ease; }
+    }
+
+    HorizontalLayout {
+        padding-left: Theme.space-12;
+        padding-right: Theme.space-12;
+        spacing: Theme.space-8;
+        cross-axis-alignment: center;
+
+        Rectangle {
+            horizontal-stretch: 1;
+            clip: true;
+            input := TextInput {
+                width: 100%;
+                height: 100%;
+                single-line: true;
+                vertical-alignment: center;
+                font-size: Theme.body.size;
+                color: Theme.text;
+                selection-background-color: Theme.accent-soft;
+                selection-foreground-color: Theme.text;
+                input-type: root.password ? InputType.password : InputType.text;
+                enabled: root.enabled;
+                text <=> root.text;
+                accessible-label: root.field-name != "" ? root.field-name : root.placeholder;
+            }
+            if input.text == "": Label {
+                width: 100%;
+                text: root.placeholder;
+                color: Theme.text-3;
+                overflow: elide;
+            }
+        }
+    }
+}
+
 /// 设置行：左边标题 + 说明，右边放控件（子元素）。最小行高 64。
 export component SettingRow {
     in property <string> title;
@@ -287,6 +343,271 @@ export component AppBadge {
         style: Theme.caption;
         font-weight: Theme.weight-semibold;
         color: Theme.white;
+    }
+}
+
+/// 存储服务渠道选择弹窗。
+export component SyncProviderDialog {
+    in property <[string]> items;
+    in property <int> current;
+    in-out property <int> selected: -1;
+    init => { root.selected = root.current; }
+    callback configure(index: int);
+    callback close();
+
+    Rectangle {
+        background: Theme.dark ? Theme.bg.transparentize(0.3) : Theme.text.transparentize(0.72);
+        TouchArea { clicked => { root.close(); } }
+    }
+
+    keys := FocusScope {
+        init => { self.focus(); }
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.close();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    card := Rectangle {
+        width: min(420px, root.width - 2 * Theme.space-24);
+        height: min(640px, root.height - 2 * Theme.space-24);
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        border-radius: Theme.radius-xl;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: Theme.surface;
+        drop-shadow-offset-x: Theme.shadow-pop.x;
+        drop-shadow-offset-y: Theme.shadow-pop.y;
+        drop-shadow-blur: Theme.shadow-pop.blur;
+        drop-shadow-color: Theme.shadow-pop.color;
+        accessible-role: groupbox;
+        accessible-label: "存储服务";
+
+        TouchArea { }
+
+        VerticalLayout {
+            padding: Theme.space-24;
+            spacing: Theme.space-12;
+
+            HorizontalLayout {
+                spacing: Theme.space-8;
+                Label { horizontal-stretch: 1; text: "存储服务"; style: Theme.heading; }
+                Button { kind: ButtonKind.text; text: "关闭"; clicked => { root.close(); } }
+            }
+            Label {
+                text: "选择存储渠道并点击「配置」进入服务商设置；所有设备请使用同一种服务。";
+                style: Theme.caption;
+                color: Theme.text-2;
+                wrap: word-wrap;
+            }
+
+            ScrollView {
+                horizontal-stretch: 1;
+                max-content-width: 0px;
+                inset-x: 0px;
+                show-scrollbar: false;
+                VerticalLayout {
+                    spacing: Theme.space-4;
+                    for item[i] in root.items: Rectangle {
+                        height: 46px;
+                        border-radius: Theme.radius-sm;
+                        background: i == root.selected ? Theme.surface-2 : Theme.transparent;
+                        HorizontalLayout {
+                            padding-left: Theme.space-12;
+                            padding-right: Theme.space-12;
+                            spacing: Theme.space-8;
+                            cross-axis-alignment: center;
+                            Rectangle {
+                                width: 28px;
+                                height: 28px;
+                                Rectangle {
+                                    x: 6px;
+                                    y: 6px;
+                                    width: 16px;
+                                    height: 16px;
+                                    border-radius: 8px;
+                                    background: i == root.selected ? Theme.accent
+                                        : radio-ta.has-hover ? Theme.surface-hover : Theme.transparent;
+                                    border-width: 1px;
+                                    border-color: i == root.selected ? Theme.accent : Theme.border-strong;
+                                    if i == root.selected: Icon {
+                                        x: (parent.width - self.width) / 2;
+                                        y: (parent.height - self.height) / 2;
+                                        source: Icons.check;
+                                        size: 12px;
+                                        color: Theme.on-accent;
+                                    }
+                                }
+                                radio-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.selected = i; }
+                                }
+                            }
+                            Label {
+                                horizontal-stretch: 1;
+                                text: item;
+                                style: i == root.selected ? Theme.body-strong : Theme.body;
+                                color: i == root.selected ? Theme.text : Theme.text-2;
+                                wrap: no-wrap;
+                            }
+                            Rectangle {
+                                width: 48px;
+                                height: 28px;
+                                config-label := Label {
+                                    x: (parent.width - self.width) / 2;
+                                    y: (parent.height - self.height) / 2;
+                                    text: "配置";
+                                    style: Theme.body-strong;
+                                    color: config-ta.has-hover ? Theme.accent : Theme.accent-strong;
+                                }
+                                config-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.selected = i;
+                                        root.configure(i);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 同步前快照列表的一项。
+export struct SyncSnapshotItem {
+    id: string,
+    when: string,
+    summary: string,
+}
+
+/// 模态的「同步前快照与回滚」列表。
+export component SyncSnapshotsDialog {
+    in property <[SyncSnapshotItem]> items;
+    in property <bool> busy;
+    callback rollback(id: string);
+    callback close();
+
+    // 遮罩：吞掉所有点击
+    Rectangle {
+        background: Theme.dark ? Theme.bg.transparentize(0.3) : Theme.text.transparentize(0.72);
+        TouchArea {
+            clicked => { if (!root.busy) { root.close(); } }
+        }
+    }
+
+    keys := FocusScope {
+        init => { self.focus(); }
+        key-pressed(event) => {
+            if (event.text == Key.Escape && !root.busy) {
+                root.close();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    card := Rectangle {
+        width: min(560px, root.width - 2 * Theme.space-24);
+        height: min(460px, root.height - 2 * Theme.space-24);
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        border-radius: Theme.radius-xl;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: Theme.surface;
+        drop-shadow-offset-x: Theme.shadow-pop.x;
+        drop-shadow-offset-y: Theme.shadow-pop.y;
+        drop-shadow-blur: Theme.shadow-pop.blur;
+        drop-shadow-color: Theme.shadow-pop.color;
+        accessible-role: groupbox;
+        accessible-label: "同步前快照与回滚";
+
+        TouchArea { }
+
+        VerticalLayout {
+            padding: Theme.space-24;
+            spacing: Theme.space-12;
+
+            HorizontalLayout {
+                spacing: Theme.space-8;
+                Label { horizontal-stretch: 1; text: "同步前快照与回滚"; style: Theme.heading; }
+                Button {
+                    kind: ButtonKind.text;
+                    text: "关闭";
+                    enabled: !root.busy;
+                    clicked => { root.close(); }
+                }
+            }
+            Label {
+                text: "每次合并云端改动前自动保存本机快照（最多保留最近 20 份），不含密码或凭据。";
+                style: Theme.caption;
+                color: Theme.text-2;
+                wrap: word-wrap;
+            }
+
+            if root.items.length == 0: Rectangle {
+                horizontal-stretch: 1;
+                background: Theme.surface-2;
+                border-radius: Theme.radius-md;
+                Label {
+                    text: "还没有同步前快照";
+                    style: Theme.caption;
+                    color: Theme.text-3;
+                    horizontal-alignment: center;
+                    y: (parent.height - self.height) / 2;
+                }
+            }
+            if root.items.length > 0: ScrollView {
+                horizontal-stretch: 1;
+                max-content-width: 0px;
+                inset-x: 0px;
+                VerticalLayout {
+                    spacing: Theme.space-8;
+                    for item in root.items: Rectangle {
+                        height: 64px;
+                        border-radius: Theme.radius-md;
+                        background: Theme.surface-2;
+                        HorizontalLayout {
+                            padding-left: Theme.space-12;
+                            padding-right: Theme.space-8;
+                            spacing: Theme.space-12;
+                            cross-axis-alignment: center;
+                            Icon {
+                                source: Icons.clock;
+                                size: Theme.icon-size-sm;
+                                color: Theme.text-2;
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                spacing: 2px;
+                                Label { text: item.when; style: Theme.body-strong; overflow: elide; }
+                                Label {
+                                    text: item.summary != "" ? item.summary : "云端同步合并前自动快照";
+                                    style: Theme.caption;
+                                    color: Theme.text-2;
+                                    overflow: elide;
+                                }
+                            }
+                            Button {
+                                kind: ButtonKind.text;
+                                destructive: true;
+                                text: "回滚";
+                                enabled: !root.busy;
+                                clicked => { root.rollback(item.id); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
