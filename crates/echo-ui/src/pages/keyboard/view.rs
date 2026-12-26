@@ -1,5 +1,6 @@
 //! 把 [`KeyboardSummary`] 整理成界面要的样子（纯函数，可单元测试）。
 
+use echo_core::config::KeyboardLayout;
 use echo_core::convert;
 use echo_core::stats::{KeyboardSummary, heat_level};
 use time::Date;
@@ -81,9 +82,15 @@ pub struct KeyboardView {
     pub range_label: String,
     pub total_keys: i64,
     pub keys_line: String,
+    pub board_width: f32,
+    pub board_width_compact: f32,
+    pub board_height: f32,
+    pub collapsible_numpad: bool,
     pub keys: Vec<KeyView>,
     /// 「最常按 空格 · 18.2%」；没有按键时为空
     pub top_key: String,
+    /// 紧凑配列下未在当前键位图显示的按键说明；没有时为空
+    pub unmapped_note: String,
     pub shortcuts: Vec<ShortcutView>,
     pub hours: Vec<HourView>,
     /// 「最忙 21:00–22:00」；没有按键时为空
@@ -141,11 +148,13 @@ fn hour_range(h: usize) -> String {
 
 pub fn build(
     period: Period,
+    layout_kind: KeyboardLayout,
     today: Date,
     first: Date,
     last: Date,
     s: &KeyboardSummary,
 ) -> KeyboardView {
+    let spec = layout::spec(layout_kind);
     let key_total: i64 = s.keys.iter().map(|k| k.count).sum();
     let count_of = |vks: &[u16]| -> i64 {
         s.keys
@@ -154,9 +163,12 @@ pub fn build(
             .map(|k| k.count)
             .sum()
     };
-    let counts: Vec<i64> = layout::KEYS.iter().map(|k| count_of(k.vks)).collect();
+    let counts: Vec<i64> = spec.keys.iter().map(|k| count_of(k.vks)).collect();
+    let mapped_total: i64 = counts.iter().sum();
+    let unmapped_keys = (key_total - mapped_total).max(0);
     let max = counts.iter().copied().max().unwrap_or(0);
-    let keys = layout::KEYS
+    let keys = spec
+        .keys
         .iter()
         .zip(&counts)
         .map(|(def, &count)| {
@@ -188,7 +200,8 @@ pub fn build(
         })
         .collect();
 
-    let top_key = layout::KEYS
+    let top_key = spec
+        .keys
         .iter()
         .zip(&counts)
         .filter(|(_, c)| **c > 0)
@@ -201,6 +214,15 @@ pub fn build(
             )
         })
         .unwrap_or_default();
+
+    let unmapped_note = if unmapped_keys > 0 {
+        format!(
+            "另有 {} 次未在当前配列显示的按键",
+            convert::format_count(unmapped_keys)
+        )
+    } else {
+        String::new()
+    };
 
     let top_shortcut = s.shortcuts.first().map_or(0, |x| x.1).max(1);
     let shortcuts = s
@@ -268,8 +290,13 @@ pub fn build(
         range_label: range_label(period, first, last),
         total_keys,
         keys_line: retime(convert::pick_keys(total_keys, today), period),
+        board_width: spec.width,
+        board_width_compact: spec.width_without_numpad.unwrap_or(spec.width),
+        board_height: spec.height,
+        collapsible_numpad: spec.width_without_numpad.is_some(),
         keys,
         top_key,
+        unmapped_note,
         shortcuts,
         hours,
         peak_hour,

@@ -1,3 +1,4 @@
+use echo_core::config::KeyboardLayout;
 use echo_core::daytime::FixedOffset;
 use echo_core::ipc::LiveDelta;
 use echo_core::model::{InputCounts, InputMinute, KeyHourCount, ShortcutCount, TimeRange};
@@ -6,7 +7,7 @@ use echo_core::stats::{KeyboardSummary, MouseSummary};
 use time::macros::date;
 
 use super::data::{merge_delta, period_days};
-use super::layout::KEYS;
+use super::layout::spec;
 use super::view::{Period, build, percent, range_label};
 
 fn summary(keys: &[(u16, i64)]) -> KeyboardSummary {
@@ -33,8 +34,16 @@ fn summary(keys: &[(u16, i64)]) -> KeyboardSummary {
     }
 }
 
-fn key<'a>(v: &'a super::view::KeyboardView, name: &str) -> &'a super::view::KeyView {
-    let i = KEYS.iter().position(|k| k.name == name).unwrap();
+fn key<'a>(
+    v: &'a super::view::KeyboardView,
+    layout: KeyboardLayout,
+    name: &str,
+) -> &'a super::view::KeyView {
+    let i = spec(layout)
+        .keys
+        .iter()
+        .position(|k| k.name == name)
+        .unwrap();
     &v.keys[i]
 }
 
@@ -43,16 +52,46 @@ fn generic_and_sided_modifiers_both_map() {
     let today = date!(2026 - 12 - 12);
     // 通用 VK_SHIFT 和 VK_LSHIFT 都算左 Shift；VK_RCONTROL 算右 Ctrl
     let s = summary(&[(0x20, 100), (0x10, 30), (0xA0, 20), (0xA3, 5)]);
-    let v = build(Period::Today, today, today, today, &s);
-    assert_eq!(v.keys.len(), KEYS.len());
-    let lshift = key(&v, "左 Shift");
+    let v = build(
+        Period::Today,
+        KeyboardLayout::Full104,
+        today,
+        today,
+        today,
+        &s,
+    );
+    assert_eq!(v.keys.len(), spec(KeyboardLayout::Full104).keys.len());
+    let lshift = key(&v, KeyboardLayout::Full104, "左 Shift");
     assert_eq!(lshift.tip, "左 Shift · 50 次 · 32.3%");
     assert_eq!(lshift.level, 2);
-    assert_eq!(key(&v, "空格").level, 4);
-    assert_eq!(key(&v, "右 Ctrl").level, 1);
-    assert_eq!(key(&v, "右 Shift").level, 0);
+    assert_eq!(key(&v, KeyboardLayout::Full104, "空格").level, 4);
+    assert_eq!(key(&v, KeyboardLayout::Full104, "右 Ctrl").level, 1);
+    assert_eq!(key(&v, KeyboardLayout::Full104, "右 Shift").level, 0);
     assert_eq!(v.top_key, "最常按 空格 · 64.5%");
+    assert!(v.unmapped_note.is_empty());
     assert!(v.has_data);
+}
+
+#[test]
+fn compact_layout_merges_esc_grave_and_reports_unmapped_keys() {
+    let today = date!(2026 - 12 - 12);
+    // A(0x41)=100, Esc(0x1B)=10, `(0xC0)=15, F5(0x74)=20, 小键盘0(0x60)=5
+    let s = summary(&[(0x41, 100), (0x1B, 10), (0xC0, 15), (0x74, 20), (0x60, 5)]);
+    let v = build(
+        Period::Today,
+        KeyboardLayout::Compact60,
+        today,
+        today,
+        today,
+        &s,
+    );
+    assert_eq!(v.total_keys, 150);
+    assert_eq!(v.board_width, 15.0);
+    assert_eq!(v.board_height, 5.0);
+    assert!(!v.collapsible_numpad);
+    let esc = key(&v, KeyboardLayout::Compact60, "Esc / `");
+    assert_eq!(esc.tip, "Esc / ` · 25 次 · 16.7%");
+    assert_eq!(v.unmapped_note, "另有 25 次未在当前配列显示的按键");
 }
 
 #[test]
@@ -61,7 +100,14 @@ fn shortcut_ranking_keeps_all_rows_and_long_names() {
     let mut s = summary(&[]);
     s.shortcuts = (1..=9).map(|i| (format!("Ctrl+{i}"), 10 - i)).collect();
     s.shortcuts.push(("Win+Ctrl+Shift+Right".into(), 1));
-    let v = build(Period::Today, today, today, today, &s);
+    let v = build(
+        Period::Today,
+        KeyboardLayout::Full104,
+        today,
+        today,
+        today,
+        &s,
+    );
     assert_eq!(v.shortcuts.len(), 10);
     assert_eq!(v.shortcuts[9].keys, ["Win+Ctrl+Shift+Right"]);
 }
@@ -71,6 +117,7 @@ fn shortcuts_hours_and_mouse() {
     let today = date!(2026 - 12 - 12);
     let v = build(
         Period::Week,
+        KeyboardLayout::Full104,
         today,
         date!(2026 - 12 - 07),
         date!(2026 - 12 - 13),
@@ -102,6 +149,7 @@ fn empty_period_has_no_data() {
     s.mouse = MouseSummary::default();
     let v = build(
         Period::Month,
+        KeyboardLayout::Full104,
         today,
         date!(2026 - 12 - 01),
         date!(2026 - 12 - 31),

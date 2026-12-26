@@ -14,6 +14,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::mpsc;
 
+use echo_core::config::KeyboardLayout;
 use echo_core::convert;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
@@ -60,6 +61,13 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
 
     let d = ui.global::<KeyboardData>();
     setup_shortcuts(ui, ctx);
+    d.set_layout_options(ModelRc::new(VecModel::from(
+        KeyboardLayout::ALL
+            .iter()
+            .map(|l| SharedString::from(l.label()))
+            .collect::<Vec<_>>(),
+    )));
+    d.set_layout_index(ctx.config().appearance.keyboard_layout.index() as i32);
     d.set_keys(ModelRc::from(state.keys.clone()));
     d.set_shortcuts(ModelRc::from(state.shortcuts.clone()));
     d.set_hours(ModelRc::from(state.hours.clone()));
@@ -68,6 +76,26 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         let weak = Rc::downgrade(&state);
         d.on_period_changed(move |_| {
             if let Some(state) = weak.upgrade() {
+                state.refresh(false);
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(&state);
+        d.on_layout_changed(move |i| {
+            if let Some(state) = weak.upgrade() {
+                let prev = state.layout();
+                let layout = KeyboardLayout::from_index(i.max(0) as usize);
+                if !state
+                    .ctx
+                    .try_update_config(|c| c.appearance.keyboard_layout = layout)
+                {
+                    if let Some(ui) = state.ui.upgrade() {
+                        ui.global::<KeyboardData>()
+                            .set_layout_index(prev.index() as i32);
+                    }
+                    return;
+                }
                 state.refresh(false);
             }
         });
@@ -182,6 +210,10 @@ impl KeyboardState {
         })
     }
 
+    fn layout(&self) -> KeyboardLayout {
+        self.ctx.config().appearance.keyboard_layout
+    }
+
     fn refresh(&self, periodic: bool) {
         if self.busy.get() {
             self.pending.set(true);
@@ -190,6 +222,7 @@ impl KeyboardState {
         let job = data::Job {
             anchor: self.anchor.get(),
             record: self.ctx.config().record.clone(),
+            layout: self.layout(),
             periodic,
             period: self.period(),
             day_start: self.ctx.config().day_start(),
@@ -213,8 +246,8 @@ impl KeyboardState {
         if ui.global::<Router>().get_current() != Page::Keyboard {
             return;
         }
-        if pending || out.period != self.period() {
-            // 查询期间用户又切换了期间：丢掉旧结果，按当前期间重查
+        if pending || out.period != self.period() || out.layout != self.layout() {
+            // 查询期间用户又切换了期间或配列：丢掉旧结果，按当前状态重查
             self.refresh(false);
             return;
         }
@@ -231,7 +264,12 @@ impl KeyboardState {
         d.set_range_label(v.range_label.into());
         d.set_total_keys(v.total_keys as f32);
         d.set_keys_line(v.keys_line.into());
+        d.set_board_width(v.board_width);
+        d.set_board_width_compact(v.board_width_compact);
+        d.set_board_height(v.board_height);
+        d.set_collapsible_numpad(v.collapsible_numpad);
         d.set_top_key(v.top_key.into());
+        d.set_unmapped_note(v.unmapped_note.into());
         d.set_peak_hour(v.peak_hour.into());
 
         let m = &v.mouse;

@@ -17,6 +17,10 @@ export component Dropdown {
     in-out property <int> current-index;
     in property <string> placeholder: "请选择";
     in property <bool> enabled: true;
+    /// 克制样式：未交互时无边框透明底、小字号（与标题栏辅助文案同级），悬停/展开时浮现交互态
+    in property <bool> subtle: false;
+    /// 若非空，收起时触发器固定显示此文案（展开菜单内仍用勾选标出当前项）
+    in property <string> trigger-text: "";
     callback selected(index: int);
 
     property <int> visible-rows: min(9, root.items.length);
@@ -24,10 +28,11 @@ export component Dropdown {
     property <length> menu-pad: Theme.space-4;
     /// 给菜单阴影留出的透明边距
     property <length> shadow-room: 16px;
+    property <length> menu-width: root.subtle ? max(root.width, 152px) : root.width;
 
-    height: Theme.control-height;
-    min-width: 96px;
-    preferred-width: 180px;
+    height: root.subtle ? 24px : Theme.control-height;
+    min-width: root.subtle ? 48px : 96px;
+    preferred-width: root.subtle ? 54px : 180px;
     opacity: root.enabled ? 1 : Theme.disabled-opacity;
 
     accessible-role: combobox;
@@ -51,29 +56,37 @@ export component Dropdown {
 
     Rectangle {
         border-radius: Theme.radius-sm;
-        border-width: 1px;
+        border-width: root.subtle && !popup.is-open ? 0px : 1px;
         border-color: popup.is-open ? Theme.accent : Theme.border-strong;
-        background: ta.has-hover && root.enabled && !popup.is-open ? Theme.surface-hover : Theme.surface;
+        background: (ta.has-hover && root.enabled && !popup.is-open) || (root.subtle && popup.is-open)
+            ? Theme.surface-hover
+            : (root.subtle ? Theme.transparent : Theme.surface);
         animate background, border-color { duration: Theme.dur-micro; easing: Theme.ease; }
     }
 
     HorizontalLayout {
-        padding-left: Theme.space-12;
-        padding-right: Theme.space-8;
-        spacing: Theme.space-8;
+        padding-left: root.subtle ? Theme.space-8 : Theme.space-12;
+        padding-right: root.subtle ? Theme.space-4 : Theme.space-8;
+        spacing: root.subtle ? Theme.space-4 : Theme.space-8;
         cross-axis-alignment: center;
 
         Label {
             horizontal-stretch: 1;
             overflow: elide;
-            text: root.current-index >= 0 && root.current-index < root.items.length
-                ? root.items[root.current-index] : root.placeholder;
+            style: root.subtle ? Theme.caption : Theme.body;
+            text: root.trigger-text != ""
+                ? root.trigger-text
+                : (root.current-index >= 0 && root.current-index < root.items.length
+                    ? root.items[root.current-index] : root.placeholder);
             color: root.current-index >= 0 && root.current-index < root.items.length
-                ? Theme.text : Theme.text-3;
+                ? (root.subtle && !ta.has-hover && !popup.is-open ? Theme.text-2 : Theme.text)
+                : Theme.text-3;
+            horizontal-alignment: root.subtle ? right : left;
+            animate color { duration: Theme.dur-micro; easing: Theme.ease; }
         }
         Icon {
             source: Icons.chevron-down;
-            size: Theme.icon-size-sm;
+            size: root.subtle ? 12px : Theme.icon-size-sm;
             color: Theme.text-2;
         }
     }
@@ -96,9 +109,9 @@ export component Dropdown {
     FocusRing { show: focus.show-ring; radius: Theme.radius-sm; }
 
     popup := PopupWindow {
-        x: -root.shadow-room;
+        x: root.subtle ? root.width - root.menu-width - root.shadow-room : -root.shadow-room;
         y: root.height + Theme.space-4 - root.shadow-room;
-        width: root.width + 2 * root.shadow-room;
+        width: root.menu-width + 2 * root.shadow-room;
         height: root.visible-rows * root.row-height + 2 * root.menu-pad + 2 * root.shadow-room;
         close-policy: close-on-click-outside;
 
