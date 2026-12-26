@@ -57,6 +57,26 @@ impl AppCtx {
         self.save_config(&cfg)
     }
 
+    /// 从磁盘重新读取配置（多端同步可能已改写 config.toml）。返回是否有变化。
+    pub fn reload_config_from_disk(&self) -> bool {
+        let Some(path) = &self.config_path else {
+            return false;
+        };
+        match Config::load(path) {
+            Ok(next) => {
+                let changed = next != *self.config.borrow();
+                if changed {
+                    *self.config.borrow_mut() = next;
+                }
+                changed
+            }
+            Err(e) => {
+                echo_core::log_warn!("重新读取配置失败：{e}");
+                false
+            }
+        }
+    }
+
     /// 记录范围和时区必须与后台一致，保存失败时继续使用上一次的配置。
     pub fn update_record(&self, f: impl FnOnce(&mut echo_core::config::Record)) -> bool {
         let mut next = self.config().clone();

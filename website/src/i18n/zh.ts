@@ -213,14 +213,14 @@ export const zh = {
   privacy: {
     eyebrow: "隐私",
     title: "只计数，不记录。",
-    body: "Echo 知道你今天敲了 12,480 次键盘，但不知道你敲了什么。所有数据都只保存在这台电脑上。",
+    body: "Echo 知道你今天敲了 12,480 次键盘，但不知道你敲了什么。默认所有数据都只保存在这台电脑上；你也可以主动开启多端同步。",
     typed: "你敲下的",
     stored: "Echo 记下的",
     sample: "明天早上九点开会别迟到",
     storedUnit: "次按键",
     promises: [
       { icon: "keyboard", title: "只数次数", text: "不保存输入的文字，也不保存按键的先后顺序。" },
-      { icon: "monitor", title: "完全本地", text: "数据不出本机：没有遥测，没有账号，没有云同步。" },
+      { icon: "monitor", title: "默认本地", text: "数据默认不出本机：没有遥测，没有账号。多端同步是可选的存储服务功能（WebDAV、网盘、FTP/SMB），由你自己开启。" },
       { icon: "eye", title: "不看窗口标题", text: "只认应用本身，不知道你打开的是哪个文档、哪个网页。" },
       { icon: "minus", title: "可以排除", text: "指定的应用从此不再被记录。" },
       { icon: "pause", title: "随时暂停", text: "托盘里一键暂停 30 分钟、1 小时或直到明天。" },
@@ -270,7 +270,7 @@ export const zh = {
       },
       {
         q: "会联网吗？",
-        a: "只用来检查更新：每天向 GitHub 查询一次有没有新版本，不上传任何数据，可以在设置里关闭。Echo 没有账号、没有遥测、没有云同步，数据只保存在本机的 %LOCALAPPDATA%\\Echo 里。",
+        a: "默认只用来检查更新：每天向 GitHub 查询一次有没有新版本，不上传任何数据，可以在设置里关闭。你也可以在「设置 → 多端同步」中选择 WebDAV、网盘、FTP(S) 或 SMB 等存储服务并配置同步目录，在多台 Windows 设备间同步每日汇总、成就和部分外观 / 提醒设置，合并前会自动保存可回滚的本机快照。Echo 没有账号、没有遥测，默认数据只保存在本机的 %LOCALAPPDATA%\\Echo 里。",
       },
       {
         q: "支持 macOS 或 Linux 吗？",

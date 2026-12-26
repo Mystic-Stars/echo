@@ -109,6 +109,65 @@ CREATE TABLE import_icon (
   app TEXT NOT NULL, png BLOB NOT NULL, PRIMARY KEY (batch, app)
 ) WITHOUT ROWID;
 "#,
+    // v4：多端同步的只读副本（来自其他设备的每日汇总）
+    r#"
+CREATE TABLE sync_device (
+  device    TEXT PRIMARY KEY,
+  last_seen INTEGER NOT NULL
+);
+
+CREATE TABLE sync_day (
+  device    TEXT NOT NULL,
+  day       TEXT NOT NULL,
+  hash      TEXT NOT NULL,
+  layout    TEXT NOT NULL,
+  PRIMARY KEY (device, day)
+) WITHOUT ROWID;
+
+CREATE TABLE sync_focus (
+  device  TEXT NOT NULL,
+  day     TEXT NOT NULL,
+  app_id  INTEGER NOT NULL REFERENCES app(id) ON DELETE CASCADE,
+  start_ts INTEGER NOT NULL,
+  end_ts   INTEGER NOT NULL
+);
+CREATE INDEX idx_sync_focus_start ON sync_focus(start_ts);
+CREATE INDEX idx_sync_focus_day ON sync_focus(device, day);
+
+CREATE TABLE sync_input (
+  device    TEXT NOT NULL,
+  day       TEXT NOT NULL,
+  app_id    INTEGER NOT NULL REFERENCES app(id) ON DELETE CASCADE,
+  minute_ts INTEGER NOT NULL,
+  keys      INTEGER NOT NULL DEFAULT 0,
+  lclick    INTEGER NOT NULL DEFAULT 0,
+  rclick    INTEGER NOT NULL DEFAULT 0,
+  mclick    INTEGER NOT NULL DEFAULT 0,
+  scroll    INTEGER NOT NULL DEFAULT 0,
+  mouse_mm  INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (device, day, app_id)
+) WITHOUT ROWID;
+CREATE INDEX idx_sync_input_minute ON sync_input(minute_ts);
+
+CREATE TABLE sync_key_hour (
+  device  TEXT NOT NULL,
+  day     TEXT NOT NULL,
+  hour_ts INTEGER NOT NULL,
+  vk      INTEGER NOT NULL,
+  count   INTEGER NOT NULL,
+  PRIMARY KEY (device, day, hour_ts, vk)
+) WITHOUT ROWID;
+CREATE INDEX idx_sync_key_hour_ts ON sync_key_hour(hour_ts);
+
+CREATE TABLE sync_shortcut (
+  device TEXT NOT NULL,
+  day    TEXT NOT NULL,
+  combo  TEXT NOT NULL,
+  count  INTEGER NOT NULL,
+  PRIMARY KEY (device, day, combo)
+) WITHOUT ROWID;
+CREATE INDEX idx_sync_shortcut_day ON sync_shortcut(day);
+"#,
 ];
 
 #[derive(Debug)]

@@ -20,6 +20,7 @@ pub mod notifications;
 pub mod report;
 pub mod screen;
 pub mod settings;
+pub mod sync;
 pub(crate) mod timeline;
 
 pub fn setup_all(ui: &AppWindow, ctx: &Rc<AppCtx>) {

@@ -21,6 +21,8 @@ export component ScrollView {
     in property <length> inset-x: Theme.content-padding;
     /// 内容最大宽度（超出部分左右留白、内容居中）；设为 0 表示不限制
     in property <length> max-content-width: Theme.content-max-width;
+    /// 是否显示覆盖式滚动条；设为 false 时仍保留滚轮 / 拖动滚动逻辑
+    in property <bool> show-scrollbar: true;
     /// 滚动位置（≤ 0），可读写
     in-out property <length> scroll-y <=> flick.content-y;
     out property <length> visible-height: flick.height;
@@ -98,7 +100,7 @@ export component ScrollView {
         y: 0;
         width: 12px;
         height: root.height;
-        visible: root.scrollable;
+        visible: root.scrollable && root.show-scrollbar;
 
         thumb := Rectangle {
             x: parent.width - self.width - 3px;

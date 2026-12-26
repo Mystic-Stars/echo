@@ -39,12 +39,21 @@ use crate::model::{
 pub const TIMELINE_MERGE_GAP_SECS: i64 = 60;
 
 /// 与区间相交的前台区间（已裁剪到区间内，按开始时间排序）。
+///
+/// 包含本机记录和从其他设备同步来的每日汇总（`sync_focus`）。本机自己的同步记录
+/// 不会写进 `sync_*` 表，所以本机数据不会被重复计算。
 pub fn focus_spans(conn: &Connection, range: TimeRange) -> Result<Vec<FocusSpan>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT f.app_id, MAX(f.start_ts, ?1), MIN(f.end_ts, ?2)
-         FROM focus_span f JOIN app a ON a.id = f.app_id
-         WHERE a.excluded = 0 AND f.start_ts < ?2 AND f.end_ts > ?1
-         ORDER BY f.start_ts",
+        "SELECT app_id, start_ts, end_ts FROM (
+           SELECT f.app_id AS app_id, MAX(f.start_ts, ?1) AS start_ts, MIN(f.end_ts, ?2) AS end_ts
+           FROM focus_span f JOIN app a ON a.id = f.app_id
+           WHERE a.excluded = 0 AND f.start_ts < ?2 AND f.end_ts > ?1
+           UNION ALL
+           SELECT s.app_id, MAX(s.start_ts, ?1), MIN(s.end_ts, ?2)
+           FROM sync_focus s JOIN app a ON a.id = s.app_id
+           WHERE a.excluded = 0 AND s.start_ts < ?2 AND s.end_ts > ?1
+         )
+         ORDER BY start_ts",
     )?;
     let rows = stmt.query_map(params![range.start, range.end], |r| {
         Ok(FocusSpan {
@@ -56,12 +65,18 @@ pub fn focus_spans(conn: &Connection, range: TimeRange) -> Result<Vec<FocusSpan>
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// 屏幕时长（秒）：前台区间与查询区间求交后求和。
+/// 屏幕时长（秒）：前台区间与查询区间求交后求和（本机 + 已同步设备）。
 pub fn screen_secs(conn: &Connection, range: TimeRange) -> Result<i64> {
     Ok(conn.query_row(
-        "SELECT COALESCE(SUM(MIN(f.end_ts, ?2) - MAX(f.start_ts, ?1)), 0)
-         FROM focus_span f JOIN app a ON a.id = f.app_id
-         WHERE a.excluded = 0 AND f.start_ts < ?2 AND f.end_ts > ?1",
+        "SELECT COALESCE(SUM(secs), 0) FROM (
+           SELECT MIN(f.end_ts, ?2) - MAX(f.start_ts, ?1) AS secs
+           FROM focus_span f JOIN app a ON a.id = f.app_id
+           WHERE a.excluded = 0 AND f.start_ts < ?2 AND f.end_ts > ?1
+           UNION ALL
+           SELECT MIN(s.end_ts, ?2) - MAX(s.start_ts, ?1)
+           FROM sync_focus s JOIN app a ON a.id = s.app_id
+           WHERE a.excluded = 0 AND s.start_ts < ?2 AND s.end_ts > ?1
+         )",
         params![range.start, range.end],
         |r| r.get(0),
     )?)
@@ -110,11 +125,17 @@ pub fn timeline(
 /// 各应用时长，按时长降序（同时长按 id 升序）。
 pub fn app_usage(conn: &Connection, range: TimeRange) -> Result<Vec<AppUsage>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT f.app_id, SUM(MIN(f.end_ts, ?2) - MAX(f.start_ts, ?1)) AS secs
-         FROM focus_span f JOIN app a ON a.id = f.app_id
-         WHERE a.excluded = 0 AND f.start_ts < ?2 AND f.end_ts > ?1
-         GROUP BY f.app_id
-         ORDER BY secs DESC, f.app_id ASC",
+        "SELECT app_id, SUM(secs) AS secs FROM (
+           SELECT f.app_id AS app_id, MIN(f.end_ts, ?2) - MAX(f.start_ts, ?1) AS secs
+           FROM focus_span f JOIN app a ON a.id = f.app_id
+           WHERE a.excluded = 0 AND f.start_ts < ?2 AND f.end_ts > ?1
+           UNION ALL
+           SELECT s.app_id, MIN(s.end_ts, ?2) - MAX(s.start_ts, ?1)
+           FROM sync_focus s JOIN app a ON a.id = s.app_id
+           WHERE a.excluded = 0 AND s.start_ts < ?2 AND s.end_ts > ?1
+         )
+         GROUP BY app_id
+         ORDER BY secs DESC, app_id ASC",
     )?;
     let rows = stmt.query_map(params![range.start, range.end], |r| {
         Ok(AppUsage {
@@ -141,6 +162,10 @@ const INPUT_SUMS: &str =
     "COALESCE(SUM(i.keys),0), COALESCE(SUM(i.lclick),0), COALESCE(SUM(i.rclick),0),
      COALESCE(SUM(i.mclick),0), COALESCE(SUM(i.scroll),0), COALESCE(SUM(i.mouse_mm),0)";
 
+const MERGED_INPUT_SUMS: &str =
+    "COALESCE(SUM(keys),0), COALESCE(SUM(lclick),0), COALESCE(SUM(rclick),0),
+     COALESCE(SUM(mclick),0), COALESCE(SUM(scroll),0), COALESCE(SUM(mouse_mm),0)";
+
 fn row_to_counts(r: &rusqlite::Row<'_>, offset: usize) -> rusqlite::Result<InputCounts> {
     Ok(InputCounts {
         keys: r.get(offset)?,
@@ -152,8 +177,28 @@ fn row_to_counts(r: &rusqlite::Row<'_>, offset: usize) -> rusqlite::Result<Input
     })
 }
 
-/// 键鼠合计（按键 / 左中右键 / 滚轮 / 鼠标毫米）。排除应用不计入。
+/// 键鼠合计（按键 / 左中右键 / 滚轮 / 鼠标毫米）。排除应用不计入。包含已同步的其他设备。
 pub fn input_totals(conn: &Connection, range: TimeRange) -> Result<InputCounts> {
+    Ok(conn.query_row(
+        &format!(
+            "SELECT {MERGED_INPUT_SUMS} FROM (
+               SELECT i.keys, i.lclick, i.rclick, i.mclick, i.scroll, i.mouse_mm
+               FROM input_minute i LEFT JOIN app a ON a.id = i.app_id
+               WHERE COALESCE(a.excluded, 0) = 0 AND i.minute_ts >= ?1 AND i.minute_ts < ?2
+               UNION ALL
+               SELECT s.keys, s.lclick, s.rclick, s.mclick, s.scroll, s.mouse_mm
+               FROM sync_input s LEFT JOIN app a ON a.id = s.app_id
+               WHERE COALESCE(a.excluded, 0) = 0 AND s.minute_ts >= ?1 AND s.minute_ts < ?2
+             )"
+        ),
+        params![range.start, range.end],
+        |r| row_to_counts(r, 0),
+    )?)
+}
+
+/// 仅本机 `input_minute` 的键鼠合计。成就的累计进度用本机原始分钟计算，
+/// 避免同步回来的历史分钟落在评估游标之前导致重复或遗漏。
+pub fn input_totals_local(conn: &Connection, range: TimeRange) -> Result<InputCounts> {
     Ok(conn.query_row(
         &format!(
             "SELECT {INPUT_SUMS} FROM input_minute i LEFT JOIN app a ON a.id = i.app_id
@@ -167,9 +212,16 @@ pub fn input_totals(conn: &Connection, range: TimeRange) -> Result<InputCounts> 
 /// 按应用的键鼠计数，按按键数降序。
 pub fn input_by_app(conn: &Connection, range: TimeRange) -> Result<Vec<(AppId, InputCounts)>> {
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT i.app_id, {INPUT_SUMS} FROM input_minute i LEFT JOIN app a ON a.id = i.app_id
-         WHERE COALESCE(a.excluded, 0) = 0 AND i.minute_ts >= ?1 AND i.minute_ts < ?2
-         GROUP BY i.app_id ORDER BY 2 DESC, i.app_id"
+        "SELECT app_id, {MERGED_INPUT_SUMS} FROM (
+           SELECT i.app_id AS app_id, i.keys, i.lclick, i.rclick, i.mclick, i.scroll, i.mouse_mm
+           FROM input_minute i LEFT JOIN app a ON a.id = i.app_id
+           WHERE COALESCE(a.excluded, 0) = 0 AND i.minute_ts >= ?1 AND i.minute_ts < ?2
+           UNION ALL
+           SELECT s.app_id, s.keys, s.lclick, s.rclick, s.mclick, s.scroll, s.mouse_mm
+           FROM sync_input s LEFT JOIN app a ON a.id = s.app_id
+           WHERE COALESCE(a.excluded, 0) = 0 AND s.minute_ts >= ?1 AND s.minute_ts < ?2
+         )
+         GROUP BY app_id ORDER BY 2 DESC, app_id"
     ))?;
     let rows = stmt.query_map(params![range.start, range.end], |r| {
         Ok((r.get(0)?, row_to_counts(r, 1)?))
@@ -177,10 +229,14 @@ pub fn input_by_app(conn: &Connection, range: TimeRange) -> Result<Vec<(AppId, I
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// 各虚拟键码的按下次数（键盘热力图），按次数降序。
+/// 各虚拟键码的按下次数（键盘热力图），按次数降序。包含已同步设备。
 pub fn key_counts(conn: &Connection, range: TimeRange) -> Result<Vec<(u16, i64)>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT vk, SUM(count) AS n FROM key_hour WHERE hour_ts >= ?1 AND hour_ts < ?2
+        "SELECT vk, SUM(count) AS n FROM (
+           SELECT vk, count FROM key_hour WHERE hour_ts >= ?1 AND hour_ts < ?2
+           UNION ALL
+           SELECT vk, count FROM sync_key_hour WHERE hour_ts >= ?1 AND hour_ts < ?2
+         )
          GROUP BY vk ORDER BY n DESC, vk",
     )?;
     let rows = stmt.query_map(params![range.start, range.end], |r| {
@@ -189,14 +245,18 @@ pub fn key_counts(conn: &Connection, range: TimeRange) -> Result<Vec<(u16, i64)>
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// 按本地小时（0–23）汇总的按键数。
+/// 按本地小时（0–23）汇总的按键数。包含已同步设备。
 pub fn keys_by_local_hour(
     conn: &Connection,
     range: TimeRange,
     tz: &dyn TimeZone,
 ) -> Result<[i64; 24]> {
     let mut stmt = conn.prepare_cached(
-        "SELECT hour_ts, SUM(count) FROM key_hour WHERE hour_ts >= ?1 AND hour_ts < ?2
+        "SELECT hour_ts, SUM(count) FROM (
+           SELECT hour_ts, count FROM key_hour WHERE hour_ts >= ?1 AND hour_ts < ?2
+           UNION ALL
+           SELECT hour_ts, count FROM sync_key_hour WHERE hour_ts >= ?1 AND hour_ts < ?2
+         )
          GROUP BY hour_ts",
     )?;
     let mut out = [0i64; 24];
@@ -210,10 +270,14 @@ pub fn keys_by_local_hour(
     Ok(out)
 }
 
-/// 逻辑日 `[first, last]` 内各快捷键的次数，按次数降序。
+/// 逻辑日 `[first, last]` 内各快捷键的次数，按次数降序。包含已同步设备。
 pub fn shortcut_counts(conn: &Connection, first: Date, last: Date) -> Result<Vec<(String, i64)>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT combo, SUM(count) AS n FROM shortcut_day WHERE day >= ?1 AND day <= ?2
+        "SELECT combo, SUM(count) AS n FROM (
+           SELECT combo, count FROM shortcut_day WHERE day >= ?1 AND day <= ?2
+           UNION ALL
+           SELECT combo, count FROM sync_shortcut WHERE day >= ?1 AND day <= ?2
+         )
          GROUP BY combo ORDER BY n DESC, combo",
     )?;
     let rows = stmt.query_map(

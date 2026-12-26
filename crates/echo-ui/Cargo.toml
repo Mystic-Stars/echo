@@ -30,6 +30,7 @@ renderer-software = ["slint/renderer-software", "slint/software-renderer-path"]
 
 [dependencies]
 echo-core.workspace = true
+echo-sync.workspace = true
 png.workspace = true
 serde.workspace = true
 sha2.workspace = true

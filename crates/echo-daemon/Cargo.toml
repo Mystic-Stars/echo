@@ -15,6 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 echo-core.workspace = true
+echo-sync.workspace = true
 windows-sys = { workspace = true, features = ["Win32_Storage_Packaging_Appx"] }
 # WinRT 通知和媒体播放状态
 windows = { workspace = true, features = ["Win32_System_WinRT", "Media_Control", "UI_Shell", "Foundation_Metadata"] }

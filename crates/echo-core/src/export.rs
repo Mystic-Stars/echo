@@ -27,6 +27,12 @@ pub const DATA_TABLES: &[&str] = &[
     "notification_log",
     "import_day",
     "import_batch",
+    "sync_device",
+    "sync_day",
+    "sync_focus",
+    "sync_input",
+    "sync_key_hour",
+    "sync_shortcut",
 ];
 
 /// 删除全部数据时保留的 meta 键。

@@ -3,7 +3,7 @@
 
 import { Theme } from "../theme.slint";
 import { ScrollView, PageHeader, Card, Label, Divider, VDivider, Dropdown, Switch, Button, ButtonKind, Icon, Icons, Bobo, BoboPose } from "../components.slint";
-import { SettingsNav, ThemeChoice, SettingRow, AccentSwatch, AppPicker, ConfirmDialog } from "settings-parts.slint";
+import { SettingsNav, ThemeChoice, SettingRow, AccentSwatch, AppPicker, ConfirmDialog, SettingsTextField, SyncSnapshotsDialog, SyncSnapshotItem, SyncProviderDialog } from "settings-parts.slint";
 import { DeveloperPanel } from "developer.slint";
 import { MigrationPage, MigrationData } from "migration.slint";
 import { BirthdayPicker, BirthdayData } from "../components/celebrate-birthday.slint";
@@ -78,6 +78,64 @@ export global SettingsData {
     in property <string> delete-message;
     in property <bool> delete-failed;
     callback delete-all();
+
+    // ---- 多端同步
+    in-out property <string> sync-endpoint;
+    in-out property <string> sync-username;
+    in-out property <string> sync-password;
+    in property <string> sync-password-placeholder;
+    in-out property <string> sync-token;
+    in property <string> sync-token-placeholder;
+    in-out property <string> sync-directory;
+    in-out property <string> sync-domain;
+    in-out property <bool> sync-insecure;
+    in-out property <bool> sync-implicit-ftps;
+    in-out property <bool> sync-auto: false;
+    in property <bool> sync-configured;
+    in property <bool> sync-enabled;
+    in property <bool> sync-busy;
+    in property <bool> sync-preview-ok;
+    in property <string> sync-preview-text;
+    in property <string> sync-status-text: "未启用多端同步";
+    in property <bool> sync-status-danger;
+    in property <string> sync-provider-name: "WebDAV";
+    in property <string> sync-summary;
+    in property <[string]> sync-provider-options;
+    in-out property <int> sync-provider-index;
+    in property <bool> sync-provider-needs-endpoint: true;
+    in property <bool> sync-provider-needs-directory;
+    in property <bool> sync-provider-uses-token;
+    in property <bool> sync-provider-is-webdav: true;
+    in property <bool> sync-provider-is-ftps;
+    in property <bool> sync-provider-is-smb;
+    in property <string> sync-endpoint-placeholder: "https://dav.example.com/echo";
+    in property <string> sync-provider-help;
+    in property <string> sync-provider-site;
+    in property <bool> sync-login-auto;
+    in property <bool> sync-login-busy;
+    in property <string> sync-login-text;
+    in-out property <bool> sync-editing;
+    in-out property <bool> sync-provider-picker-open;
+    callback sync-open-provider-picker();
+    callback sync-configure-provider(index: int);
+    callback sync-back-to-picker();
+    callback sync-cancel-edit();
+    callback sync-open-provider-site();
+    callback sync-login();
+    callback sync-preview();
+    callback sync-save();
+    callback sync-now();
+    callback sync-disable();
+    callback sync-auto-toggled(on: bool);
+    in property <int> sync-snapshot-count;
+    in-out property <bool> sync-snapshots-open;
+    in property <[SyncSnapshotItem]> sync-snapshots;
+    in-out property <bool> confirm-sync-rollback;
+    in property <string> sync-rollback-message;
+    in property <bool> sync-rollback-busy;
+    callback sync-open-snapshots();
+    callback sync-rollback-request(id: string);
+    callback sync-confirm-rollback();
 
     // ---- 通用
     in-out property <bool> autostart;
@@ -338,8 +396,118 @@ export component SettingsPage {
                         }
                     }
 
+                    // ------------------------------------------------ 多端同步
+                    if root.section == 2: VerticalLayout {
+                        spacing: Theme.space-12;
+                        Card {
+                            flat: true;
+                            title: "多端同步";
+                            spacing: 0;
+
+                            VerticalLayout {
+                                padding-top: Theme.space-8;
+                                padding-bottom: Theme.space-8;
+                                spacing: Theme.space-8;
+                                Label {
+                                    text: "在多台 Windows 设备之间同步每天的使用汇总、成就，以及外观 / 提醒设置。不上传应用路径、窗口标题、按键内容或凭据。";
+                                    color: Theme.text-2;
+                                    wrap: word-wrap;
+                                }
+                                Label {
+                                    text: "选择你的存储服务并配置同一个同步目录；所有设备请使用同一种服务。";
+                                    style: Theme.caption;
+                                    color: Theme.text-3;
+                                    wrap: word-wrap;
+                                }
+                            }
+                            Divider { }
+                            SettingRow {
+                                title: "同步状态";
+                                description: SettingsData.sync-status-text;
+                                description-danger: SettingsData.sync-status-danger;
+                                if SettingsData.sync-enabled: HorizontalLayout {
+                                    spacing: Theme.space-8;
+                                    Button {
+                                        text: SettingsData.sync-busy ? "正在处理…" : "立即同步";
+                                        icon: Icons.refresh-cw;
+                                        enabled: !SettingsData.sync-busy;
+                                        clicked => { SettingsData.sync-now(); }
+                                    }
+                                    Button {
+                                        kind: ButtonKind.text;
+                                        destructive: true;
+                                        text: "停用";
+                                        enabled: !SettingsData.sync-busy;
+                                        clicked => { SettingsData.sync-disable(); }
+                                    }
+                                }
+                            }
+                            Divider { }
+                            SettingRow {
+                                title: "自动同步";
+                                description: SettingsData.sync-enabled
+                                    ? "数据每两分钟同步一次；失败会稍后重试。"
+                                    : "未启用多端同步";
+                                Switch {
+                                    accessible-name: "自动同步";
+                                    enabled: SettingsData.sync-enabled && !SettingsData.sync-busy;
+                                    checked <=> SettingsData.sync-auto;
+                                    toggled(on) => { SettingsData.sync-auto-toggled(on); }
+                                }
+                            }
+                            Divider { }
+                            SettingRow {
+                                title: "存储服务";
+                                description: SettingsData.sync-configured
+                                    ? (SettingsData.sync-summary != ""
+                                        ? "当前：" + SettingsData.sync-summary
+                                        : "当前通过所选服务同步")
+                                    : "尚未选择存储服务";
+                                HorizontalLayout {
+                                    spacing: Theme.space-8;
+                                    cross-axis-alignment: center;
+                                    Label { text: SettingsData.sync-provider-name; color: Theme.text-2; }
+                                    Button {
+                                        kind: ButtonKind.text;
+                                        text: SettingsData.sync-configured ? "更改" : "选择";
+                                        enabled: !SettingsData.sync-busy;
+                                        clicked => { SettingsData.sync-open-provider-picker(); }
+                                    }
+                                }
+                            }
+                            Divider { }
+                            SettingRow {
+                                title: "同步前快照与回滚";
+                                description: "合并云端改动前自动保存本机快照，随时一键回滚";
+                                HorizontalLayout {
+                                    spacing: Theme.space-8;
+                                    cross-axis-alignment: center;
+                                    if SettingsData.sync-snapshot-count > 0: Label {
+                                        text: SettingsData.sync-snapshot-count + " 份";
+                                        style: Theme.caption;
+                                        color: Theme.text-3;
+                                    }
+                                    Button {
+                                        kind: ButtonKind.text;
+                                        text: "查看快照";
+                                        enabled: !SettingsData.sync-busy;
+                                        clicked => { SettingsData.sync-open-snapshots(); }
+                                    }
+                                }
+                            }
+
+                        }
+                        Label {
+                            text: "隐私：凭据用 Windows 数据保护（DPAPI）加密保存在本机，网盘接口只通过 HTTPS 传输。关闭多端同步后，云端已有的文件不会自动删除。";
+                            style: Theme.caption;
+                            color: Theme.text-3;
+                            wrap: word-wrap;
+                            x: Theme.space-4;
+                        }
+                    }
+
                     // ------------------------------------------------ 隐私与数据
-                    if root.section == 2: Card {
+                    if root.section == 3: Card {
                         flat: true;
                         title: "本机数据";
                         spacing: 0;
@@ -355,7 +523,7 @@ export component SettingsPage {
                             }
                             Label {
                                 horizontal-stretch: 1;
-                                text: "所有数据只保存在这台电脑上，Echo 不联网。按键只计数，不记录内容。";
+                                text: "除非你在「多端同步」中主动启用并配置 WebDAV，所有数据只保存在这台电脑上。按键只计数，不记录内容。";
                                 color: Theme.text-2;
                                 wrap: word-wrap;
                             }
@@ -437,13 +605,13 @@ export component SettingsPage {
                         }
                     }
 
-                    if root.section == 4: DeveloperPanel {
+                    if root.section == 5: DeveloperPanel {
                         status: SettingsData.pause-status;
                         version: SettingsData.version;
                     }
 
                     // ------------------------------------------------ 关于
-                    if root.section == 3: Card {
+                    if root.section == 4: Card {
                         flat: true;
                         spacing: Theme.space-16;
 
@@ -529,5 +697,267 @@ export component SettingsPage {
         busy: SettingsData.deleting;
         confirmed => { SettingsData.delete-all(); }
         cancelled => { SettingsData.confirm-delete = false; }
+    }
+    if SettingsData.sync-editing: Rectangle {
+        width: root.width;
+        height: root.height;
+
+        Rectangle {
+            width: parent.width;
+            height: parent.height;
+            background: Theme.dark ? Theme.bg.transparentize(0.3) : Theme.text.transparentize(0.72);
+            TouchArea {
+                clicked => { if (!SettingsData.sync-busy) { SettingsData.sync-cancel-edit(); } }
+            }
+        }
+
+        keys := FocusScope {
+            init => { self.focus(); }
+            key-pressed(event) => {
+                if (event.text == Key.Escape && !SettingsData.sync-busy) {
+                    SettingsData.sync-cancel-edit();
+                    return accept;
+                }
+                return reject;
+            }
+        }
+
+        card := Rectangle {
+            width: min(680px, root.width - 2 * Theme.space-24);
+            height: min(SettingsData.sync-provider-uses-token ? 500px : 580px, root.height - 2 * Theme.space-24);
+            x: (root.width - self.width) / 2;
+            y: (root.height - self.height) / 2;
+            border-radius: Theme.radius-xl;
+            border-width: 1px;
+            border-color: Theme.border;
+            background: Theme.surface;
+            drop-shadow-offset-x: Theme.shadow-pop.x;
+            drop-shadow-offset-y: Theme.shadow-pop.y;
+            drop-shadow-blur: Theme.shadow-pop.blur;
+            drop-shadow-color: Theme.shadow-pop.color;
+            accessible-role: groupbox;
+            accessible-label: "存储服务配置";
+
+            TouchArea { }
+
+            VerticalLayout {
+                padding: Theme.space-24;
+                spacing: Theme.space-12;
+
+                HorizontalLayout {
+                    spacing: Theme.space-8;
+                    Label {
+                        horizontal-stretch: 1;
+                        text: "配置 · " + SettingsData.sync-provider-name;
+                        style: Theme.heading;
+                    }
+                    Button {
+                        kind: ButtonKind.text;
+                        text: "返回";
+                        enabled: !SettingsData.sync-busy;
+                        clicked => { SettingsData.sync-back-to-picker(); }
+                    }
+                    Button {
+                        kind: ButtonKind.text;
+                        text: "关闭";
+                        enabled: !SettingsData.sync-busy;
+                        clicked => { SettingsData.sync-cancel-edit(); }
+                    }
+                }
+                Label {
+                    horizontal-stretch: 1;
+                    text: "填写该存储服务的地址、目录和登录信息；所有设备请使用同一种服务。";
+                    style: Theme.caption;
+                    color: Theme.text-2;
+                    wrap: word-wrap;
+                }
+
+                ScrollView {
+                    vertical-stretch: 1;
+                    horizontal-stretch: 1;
+                    max-content-width: 0px;
+                    inset-x: 0px;
+                    show-scrollbar: false;
+                    VerticalLayout {
+                        spacing: Theme.space-8;
+                        padding-right: Theme.space-8;
+
+                        if SettingsData.sync-provider-needs-endpoint: HorizontalLayout {
+                            spacing: Theme.space-12;
+                            cross-axis-alignment: center;
+                            Label { width: 88px; text: "服务器地址"; color: Theme.text-2; }
+                            SettingsTextField {
+                                placeholder: SettingsData.sync-endpoint-placeholder;
+                                text <=> SettingsData.sync-endpoint;
+                                field-name: "服务器地址";
+                            }
+                        }
+                        if SettingsData.sync-provider-needs-directory: HorizontalLayout {
+                            spacing: Theme.space-12;
+                            cross-axis-alignment: center;
+                            Label { width: 88px; text: "同步目录"; color: Theme.text-2; }
+                            SettingsTextField {
+                                placeholder: "Echo-云同步";
+                                text <=> SettingsData.sync-directory;
+                                field-name: "同步目录";
+                            }
+                        }
+                        if SettingsData.sync-provider-is-smb: HorizontalLayout {
+                            spacing: Theme.space-12;
+                            cross-axis-alignment: center;
+                            Label { width: 88px; text: "域"; color: Theme.text-2; }
+                            SettingsTextField {
+                                placeholder: "域（可留空）";
+                                text <=> SettingsData.sync-domain;
+                                field-name: "SMB 域";
+                            }
+                        }
+                        if SettingsData.sync-provider-uses-token: HorizontalLayout {
+                            spacing: Theme.space-12;
+                            cross-axis-alignment: center;
+                            Label { width: 88px; text: "登录凭据"; color: Theme.text-2; }
+                            SettingsTextField {
+                                password: true;
+                                placeholder: SettingsData.sync-token-placeholder;
+                                text <=> SettingsData.sync-token;
+                                field-name: "登录凭据";
+                            }
+                        }
+                        if !SettingsData.sync-provider-uses-token: HorizontalLayout {
+                            spacing: Theme.space-12;
+                            cross-axis-alignment: center;
+                            Label { width: 88px; text: "用户名"; color: Theme.text-2; }
+                            SettingsTextField {
+                                placeholder: "账号";
+                                text <=> SettingsData.sync-username;
+                                field-name: "用户名";
+                            }
+                        }
+                        if !SettingsData.sync-provider-uses-token: HorizontalLayout {
+                            spacing: Theme.space-12;
+                            cross-axis-alignment: center;
+                            Label { width: 88px; text: "密码"; color: Theme.text-2; }
+                            SettingsTextField {
+                                password: true;
+                                placeholder: SettingsData.sync-password-placeholder;
+                                text <=> SettingsData.sync-password;
+                                field-name: "密码";
+                            }
+                        }
+                        if SettingsData.sync-provider-uses-token: VerticalLayout {
+                            spacing: Theme.space-8;
+                            alignment: start;
+                            Button {
+                                kind: SettingsData.sync-login-auto ? ButtonKind.primary : ButtonKind.secondary;
+                                text: SettingsData.sync-login-busy ? "取消浏览器登录" : (SettingsData.sync-login-auto ? "使用默认浏览器授权登录" : "在默认浏览器中登录");
+                                icon: Icons.arrow-up-right;
+                                enabled: !SettingsData.sync-busy;
+                                clicked => { SettingsData.sync-login(); }
+                            }
+                            if SettingsData.sync-login-text != "": Label {
+                                horizontal-stretch: 1;
+                                text: SettingsData.sync-login-text;
+                                style: Theme.caption;
+                                color: Theme.text-3;
+                                wrap: word-wrap;
+                            }
+                        }
+                        if SettingsData.sync-provider-help != "": Label {
+                            horizontal-stretch: 1;
+                            text: SettingsData.sync-provider-help;
+                            style: Theme.caption;
+                            color: Theme.text-3;
+                            wrap: word-wrap;
+                        }
+                        if SettingsData.sync-provider-site != "": HorizontalLayout {
+                            alignment: start;
+                            Button {
+                                kind: ButtonKind.text;
+                                text: "打开官方登录页";
+                                icon: Icons.arrow-up-right;
+                                clicked => { SettingsData.sync-open-provider-site(); }
+                            }
+                        }
+                        if SettingsData.sync-provider-is-webdav: Divider { }
+                        if SettingsData.sync-provider-is-webdav: SettingRow {
+                            title: "跳过 HTTPS 证书验证";
+                            description: "仅用于内网自签证书；只对当前配置的地址生效";
+                            Switch {
+                                accessible-name: "跳过 HTTPS 证书验证";
+                                checked <=> SettingsData.sync-insecure;
+                            }
+                        }
+                        if SettingsData.sync-provider-is-ftps: Divider { }
+                        if SettingsData.sync-provider-is-ftps: SettingRow {
+                            title: "隐式 FTPS";
+                            description: "默认显式 FTPS（端口 21）；勾选后使用隐式模式（默认端口 990）";
+                            Switch {
+                                accessible-name: "隐式 FTPS";
+                                checked <=> SettingsData.sync-implicit-ftps;
+                            }
+                        }
+                        if SettingsData.sync-preview-text != "": Label {
+                            horizontal-stretch: 1;
+                            text: SettingsData.sync-preview-text;
+                            color: SettingsData.sync-preview-ok ? Theme.text : Theme.text-2;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                Divider { }
+
+                HorizontalLayout {
+                    spacing: Theme.space-8;
+                    alignment: end;
+                    if SettingsData.sync-configured: Button {
+                        kind: ButtonKind.text;
+                        text: "取消";
+                        enabled: !SettingsData.sync-busy;
+                        clicked => { SettingsData.sync-cancel-edit(); }
+                    }
+                    Button {
+                        text: SettingsData.sync-busy ? "正在处理…" : "预览合并";
+                        enabled: !SettingsData.sync-busy && !SettingsData.sync-login-busy;
+                        clicked => { SettingsData.sync-preview(); }
+                    }
+                    Button {
+                        kind: ButtonKind.primary;
+                        text: "保存并启用";
+                        enabled: !SettingsData.sync-busy && !SettingsData.sync-login-busy && SettingsData.sync-preview-ok;
+                        clicked => { SettingsData.sync-save(); }
+                    }
+                }
+            }
+        }
+    }
+
+    if SettingsData.sync-provider-picker-open: SyncProviderDialog {
+        width: root.width;
+        height: root.height;
+        items: SettingsData.sync-provider-options;
+        current: SettingsData.sync-configured ? SettingsData.sync-provider-index : -1;
+        configure(index) => { SettingsData.sync-configure-provider(index); }
+        close => { SettingsData.sync-provider-picker-open = false; }
+    }
+    if SettingsData.sync-snapshots-open: SyncSnapshotsDialog {
+        width: root.width;
+        height: root.height;
+        items: SettingsData.sync-snapshots;
+        busy: SettingsData.sync-rollback-busy;
+        rollback(id) => { SettingsData.sync-rollback-request(id); }
+        close => { SettingsData.sync-snapshots-open = false; }
+    }
+    if SettingsData.confirm-sync-rollback: ConfirmDialog {
+        width: root.width;
+        height: root.height;
+        title: "确认回滚到这个快照？";
+        message: SettingsData.sync-rollback-message != ""
+            ? SettingsData.sync-rollback-message
+            : "本机设置、成就和已合并的其他设备数据会恢复到快照时间点；同步配置与凭据保留。回滚后的状态会在下一次同步时作为本机新版本提交。";
+        confirm-text: SettingsData.sync-rollback-busy ? "正在回滚…" : "确认回滚";
+        busy: SettingsData.sync-rollback-busy;
+        confirmed => { SettingsData.sync-confirm-rollback(); }
+        cancelled => { SettingsData.confirm-sync-rollback = false; }
     }
 }
