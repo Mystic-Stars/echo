@@ -9,6 +9,7 @@ import {
     ScreenHeaderControls, ScreenSummary, ScreenMainChart, ScreenAppTable, ScreenReports
 } from "screen-parts.slint";
 import { ScreenAppDetail } from "screen-detail.slint";
+import { ArchiveData, ArchivePanel } from "archive.slint";
 
 export { ScreenData }
 
@@ -51,7 +52,8 @@ export component ScreenPage {
             viewport-height: scroll.visible-height;
             grow: root.grow;
         }
-        if root.show-list && !ScreenData.has-data: EmptyState {
+        if root.show-list && ArchiveData.usage-note!="": ArchivePanel { keyboard:false; }
+        if root.show-list && !ScreenData.has-data && ArchiveData.usage-note=="": EmptyState {
             title: "这段时间还没有屏幕时间";
             message: ScreenData.is-current
                 ? "开着电脑忙一会儿，我就把这里记下来啦"

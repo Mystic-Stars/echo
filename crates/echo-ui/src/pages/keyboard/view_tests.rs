@@ -14,6 +14,7 @@ fn summary(keys: &[(u16, i64)]) -> KeyboardSummary {
     hourly[9] = 40;
     hourly[21] = 100;
     KeyboardSummary {
+        imported: Default::default(),
         range: TimeRange {
             start: 0,
             end: 86_400,

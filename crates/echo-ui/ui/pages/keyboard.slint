@@ -9,6 +9,8 @@ import {
 } from "../components.slint";
 import { KeyboardKey, KeyboardHeatmap, KeyboardHeatLegend } from "../components/keyboard-heatmap.slint";
 import { KeyboardShortcut, KeyboardHour, ShortcutRow, HourBars, MouseStat } from "../components/keyboard-charts.slint";
+import { ArchiveData, ArchivePanel } from "archive.slint";
+import { IconButton } from "../components.slint";
 
 /// 键盘统计页的数据与回调（Rust：`ui.global::<KeyboardData>()`）。
 export global KeyboardData {
@@ -201,7 +203,8 @@ component HoursCard inherits Card {
         style: Theme.caption;
         color: Theme.text-2;
     }
-    HourBars {
+    if ArchiveData.hour-note!="": Label {text:ArchiveData.hour-note;style:Theme.caption;color:Theme.text-2;wrap:word-wrap;}
+    if ArchiveData.hour-note=="" || KeyboardData.peak-hour!="": HourBars {
         hours: KeyboardData.hours;
         grow: root.grow;
     }
@@ -239,8 +242,15 @@ export component KeyboardPage {
             title: "键盘统计";
             subtitle: KeyboardData.range-label;
 
+            HorizontalLayout {
+                cross-axis-alignment:center;
+                horizontal-stretch:0; spacing:Theme.space-4; alignment:center;
+                IconButton {icon:Icons.chevron-left;tooltip:"上一期";clicked=>{ArchiveData.shift(-1);}}
+                Button {text:"回到今天";kind:ButtonKind.text;enabled:ArchiveData.past;clicked=>{ArchiveData.shift(0);}}
+                IconButton {icon:Icons.chevron-right;tooltip:"下一期";enabled:ArchiveData.past;clicked=>{ArchiveData.shift(1);}}
+            }
             SegmentedControl {
-                items: ["今天", "本周", "本月"];
+                items: ["日", "周", "月"];
                 segment-width: 56px;
                 current-index <=> KeyboardData.period;
                 changed(i) => { KeyboardData.period-changed(i); }
@@ -276,6 +286,7 @@ export component KeyboardPage {
             }
         }
 
+        if !KeyboardData.loading && ArchiveData.input-note!="": ArchivePanel {keyboard:true;}
         if !KeyboardData.loading && !KeyboardData.has-data: EmptyState {
             title: "这段时间键盘很安静";
             message: "敲几下键盘、动动鼠标，热力图就会一点点亮起来";

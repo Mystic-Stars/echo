@@ -64,6 +64,7 @@ pub(super) fn week_report() -> Report {
             clock: ClockTime::new(1, 23),
         }),
         keyboard: KeyboardHighlights {
+            imported_days: 0,
             total_keys: 12_345,
             top_key: Some((0x20, 2000)),
             top_key_name: Some("空格"),

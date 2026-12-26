@@ -1,0 +1,91 @@
+import { Theme } from "../theme.slint";
+import { Card, Label, Divider, Button, ButtonKind, IconButton, Icons } from "../components.slint";
+import { ArchiveApp, ArchiveDay } from "migration.slint";
+
+export global ArchiveData {
+    in property <string> input-note;
+    in property <string> hour-note;
+    in property <[ArchiveApp]> input-apps;
+    in property <[ArchiveDay]> input-days;
+    in property <string> usage-note;
+    in property <int> tai-source;
+    in property <[ArchiveApp]> usage-apps;
+    in property <[ArchiveDay]> usage-days;
+    in property <bool> past;
+    callback shift(int);
+    callback link-icon(ArchiveApp);
+    in property <string> icon-error;
+    callback open-day(bool,int);
+}
+
+export component ArchivePanel inherits Card {
+    in property <bool> keyboard;
+    property <[ArchiveDay]> days: keyboard ? ArchiveData.input-days : ArchiveData.usage-days;
+    property <[ArchiveApp]> apps: keyboard ? ArchiveData.input-apps : ArchiveData.usage-apps;
+    property <int> page-offset: 0;
+    property <string> hover-detail;
+    property <string> info: keyboard ? ArchiveData.input-note : ArchiveData.usage-note;
+    changed info => { root.page-offset = 0; root.hover-detail = ""; }
+    property <int> size: apps.length;
+    changed size => {root.page-offset = 0;}
+    spacing: Theme.space-12;
+    flat: true;
+    HorizontalLayout {
+        spacing: Theme.space-12;
+        cross-axis-alignment: center;
+        Image {
+            source: root.keyboard ? @image-url("../../../../assets/import/keystats.png")
+              : ArchiveData.tai-source==2 ? @image-url("../../../../assets/import/tai-classic.png") : @image-url("../../../../assets/import/tai.png");
+            width:24px; height:24px; image-fit:contain;
+        }
+        VerticalLayout {
+            horizontal-stretch:1;
+            Label {text: root.keyboard ? "KeyStats 历史" : "Tai 应用用时"; style:Theme.heading;}
+            Label {text:root.info; style:Theme.caption; color:Theme.text-2; wrap:word-wrap;}
+        }
+        if root.size>5: HorizontalLayout {
+            cross-axis-alignment:center;
+            IconButton {icon:Icons.chevron-left;tooltip:"上一页";enabled:root.page-offset>0;clicked=>{root.page-offset -= 5;}}
+            Label { text: (1+root.page-offset/5)+" / "+ceil(root.size/5);style:Theme.caption; }
+            IconButton {icon:Icons.chevron-right;tooltip:"下一页";enabled:root.page-offset+5<root.size;clicked=>{root.page-offset += 5;}}
+        }
+    }
+    if root.days.length>1: VerticalLayout {
+        spacing: 4px;
+        Label { text:root.hover-detail!="" ? root.hover-detail : "颜色越深，导入的"+(root.keyboard?"按键越多":"应用用时越长")+"。点击日期查看当天。";style:Theme.caption;color:Theme.text-2;}
+        grid := Rectangle {
+            property <int> cols: self.width>870px ? 31 : 14;
+            height: ceil(root.days.length / self.cols)*32px;
+            for day[i] in root.days: Rectangle {
+                width: min(60px,grid.width/grid.cols) - 4px; height:28px;
+                x:mod(i,grid.cols)*(self.width + 4px); y:floor(i/grid.cols)*32px;
+                border-radius:Theme.radius-xs;background:Theme.heat-color(day.level);
+                Label { text:day.label;style:Theme.caption;horizontal-alignment:center;color:day.level>=3?Theme.on-accent:Theme.text; }
+                TouchArea {
+                    changed has-hover=>{root.hover-detail=self.has-hover?day.detail:"";}
+                    clicked=>{ ArchiveData.open-day(root.keyboard,i); }
+                }
+            }
+        }
+    }
+    if ArchiveData.icon-error!="": Label {text:ArchiveData.icon-error; color:Theme.danger;wrap:word-wrap;}
+    for i in min(5,max(0,root.size - root.page-offset)): VerticalLayout {
+        spacing:Theme.space-8;
+        Divider {}
+        HorizontalLayout {
+            spacing: Theme.space-12;cross-axis-alignment:center;
+            if root.apps[root.page-offset+i].icon.width>0: Image { source: root.apps[root.page-offset+i].icon; width:26px;height:26px;image-fit:contain; }
+            VerticalLayout {
+                horizontal-stretch:1;
+                Label {text:root.apps[root.page-offset+i].name;style:Theme.body-strong;overflow:elide;}
+                if root.apps[root.page-offset+i].detail!="": Label {text:root.apps[root.page-offset+i].detail;style:Theme.caption;color:Theme.text-2;wrap:word-wrap;}
+            }
+            if root.apps[root.page-offset+i].icon.width==0: Button {
+                text:"关联图标"; kind: ButtonKind.text;
+                tooltip:"从本机程序提取真实图标";
+                clicked=>{ArchiveData.link-icon(root.apps[root.page-offset+i]);}
+            }
+            Label {text:root.apps[root.page-offset+i].value;style:Theme.body-strong;}
+        }
+    }
+}

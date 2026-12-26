@@ -1,4 +1,4 @@
-//! 系统「打开」对话框（IFileOpenDialog）：导入选择 JSON，导出选择目录。
+//! 系统「打开」对话框（IFileOpenDialog）：导入选择记录文件或应用图标来源，导出选择目录。
 //!
 //! 与 `pages/report/export.rs` 一样手写少量 COM vtable 调用（windows-sys 没有方法封装）。
 
@@ -94,7 +94,8 @@ fn shown(hr: HRESULT) -> Result<bool, String> {
 
 #[derive(Clone, Copy)]
 pub enum Pick {
-    Json,
+    Import,
+    Application,
     Folder,
 }
 
@@ -130,10 +131,19 @@ unsafe fn run_dialog(
     pick: Pick,
 ) -> Result<Option<PathBuf>, String> {
     let (json_name, json_spec, title) = (
-        wide("Echo 导出 JSON"),
-        wide("*.json"),
+        wide(if matches!(pick, Pick::Application) {
+            "本机应用"
+        } else {
+            "KeyStats、Tai 或 Echo 数据"
+        }),
+        wide(if matches!(pick, Pick::Application) {
+            "*.exe"
+        } else {
+            "*.json;*.db;*.sqlite;*.sqlite3;*.csv"
+        }),
         wide(match pick {
-            Pick::Json => "选择 Echo 导出的 echo-export.json",
+            Pick::Import => "选择 KeyStats、Tai 或 Echo 数据文件",
+            Pick::Application => "选择对应的本机应用，仅提取图标",
             Pick::Folder => "选择导出位置",
         }),
     );
@@ -154,7 +164,7 @@ unsafe fn run_dialog(
             method(dlg, 20);
 
         let required = match pick {
-            Pick::Json => {
+            Pick::Import | Pick::Application => {
                 check(set_types(dlg, 1, filters.as_ptr()))?;
                 FOS_FILEMUSTEXIST
             }

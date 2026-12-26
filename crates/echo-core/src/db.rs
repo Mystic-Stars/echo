@@ -92,6 +92,23 @@ CREATE TABLE notification_log (
 );
 CREATE INDEX idx_notification_ts ON notification_log(ts);
 "#,
+    // v3：历史汇总与原生时间线隔离。一个来源类型在一个日期只有一份权威汇总。
+    r#"
+CREATE TABLE import_batch (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL, created INTEGER NOT NULL,
+  report TEXT NOT NULL
+);
+CREATE TABLE import_day (
+  kind TEXT NOT NULL, day TEXT NOT NULL,
+  batch INTEGER NOT NULL REFERENCES import_batch(id) ON DELETE CASCADE,
+  payload TEXT NOT NULL, PRIMARY KEY (kind, day)
+) WITHOUT ROWID;
+CREATE INDEX idx_import_batch ON import_day(batch);
+CREATE TABLE import_icon (
+  batch INTEGER NOT NULL REFERENCES import_batch(id) ON DELETE CASCADE,
+  app TEXT NOT NULL, png BLOB NOT NULL, PRIMARY KEY (batch, app)
+) WITHOUT ROWID;
+"#,
 ];
 
 #[derive(Debug)]

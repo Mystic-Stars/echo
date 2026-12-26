@@ -2,13 +2,10 @@
 
 use std::ffi::c_void;
 
+use crate::win::{OwnedHandle, from_wide, wide};
 use echo_core::model::NewApp;
 use windows_sys::Win32::Foundation::FALSE;
 use windows_sys::Win32::Globalization::GetUserDefaultUILanguage;
-use windows_sys::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC,
-    DeleteObject, GetDIBits, GetObjectW, HBITMAP, HDC,
-};
 use windows_sys::Win32::Storage::FileSystem::{
     GetFileVersionInfoSizeW, GetFileVersionInfoW, GetLogicalDrives, QueryDosDeviceW, VerQueryValueW,
 };
@@ -16,12 +13,9 @@ use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress
 use windows_sys::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
-use windows_sys::Win32::UI::Shell::SHDefExtractIconW;
-use windows_sys::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO};
 
-use crate::win::{OwnedHandle, from_wide, wide};
-
-pub const ICON_SIZE: u32 = 32;
+#[path = "../../windows_icon.rs"]
+mod windows_icon;
 
 /// 进程的完整 exe 路径。
 ///
@@ -164,7 +158,7 @@ pub fn describe(path: &str) -> NewApp {
         exe_path: path.to_string(),
         exe_name: file_name(path).to_string(),
         display_name: file_description(&w),
-        icon: extract_icon_png(&w),
+        icon: windows_icon::extract(&w).and_then(|(w, h, px)| crate::png::encode_rgba(w, h, &px)),
     }
 }
 
@@ -217,107 +211,6 @@ fn file_description(path: &[u16]) -> Option<String> {
         }
         None
     }
-}
-
-/// 提取 exe 的 32px 图标并编码成 PNG。
-fn extract_icon_png(path: &[u16]) -> Option<Vec<u8>> {
-    let mut icon: HICON = std::ptr::null_mut();
-    let size = ICON_SIZE | (ICON_SIZE << 16);
-    let hr =
-        unsafe { SHDefExtractIconW(path.as_ptr(), 0, 0, &mut icon, std::ptr::null_mut(), size) };
-    if hr != 0 || icon.is_null() {
-        return None;
-    }
-    let png = icon_to_png(icon);
-    unsafe { DestroyIcon(icon) };
-    png
-}
-
-fn icon_to_png(icon: HICON) -> Option<Vec<u8>> {
-    unsafe {
-        let mut ii: ICONINFO = std::mem::zeroed();
-        if GetIconInfo(icon, &mut ii) == 0 {
-            return None;
-        }
-        let result = if ii.hbmColor.is_null() {
-            None
-        } else {
-            let dc = CreateCompatibleDC(std::ptr::null_mut());
-            let r = color_with_alpha(dc, ii.hbmColor, ii.hbmMask);
-            DeleteDC(dc);
-            r
-        };
-        if !ii.hbmColor.is_null() {
-            DeleteObject(ii.hbmColor);
-        }
-        if !ii.hbmMask.is_null() {
-            DeleteObject(ii.hbmMask);
-        }
-        result
-    }
-}
-
-/// 读出 32 位 BGRA 像素（自上而下）。
-unsafe fn read_bits(dc: HDC, bmp: HBITMAP, w: i32, h: i32) -> Option<Vec<u8>> {
-    let mut bmi: BITMAPINFO = unsafe { std::mem::zeroed() };
-    bmi.bmiHeader = BITMAPINFOHEADER {
-        biSize: size_of::<BITMAPINFOHEADER>() as u32,
-        biWidth: w,
-        biHeight: -h,
-        biPlanes: 1,
-        biBitCount: 32,
-        biCompression: BI_RGB,
-        ..unsafe { std::mem::zeroed() }
-    };
-    let mut px = vec![0u8; (w * h * 4) as usize];
-    let lines = unsafe {
-        GetDIBits(
-            dc,
-            bmp,
-            0,
-            h as u32,
-            px.as_mut_ptr().cast(),
-            &mut bmi,
-            DIB_RGB_COLORS,
-        )
-    };
-    (lines == h).then_some(px)
-}
-
-unsafe fn color_with_alpha(dc: HDC, color: HBITMAP, mask: HBITMAP) -> Option<Vec<u8>> {
-    let mut bm: BITMAP = unsafe { std::mem::zeroed() };
-    if unsafe {
-        GetObjectW(
-            color,
-            size_of::<BITMAP>() as i32,
-            (&mut bm as *mut BITMAP).cast(),
-        )
-    } == 0
-    {
-        return None;
-    }
-    let (w, h) = (bm.bmWidth, bm.bmHeight.abs());
-    if !(1..=256).contains(&w) || !(1..=256).contains(&h) {
-        return None;
-    }
-    let mut px = unsafe { read_bits(dc, color, w, h) }?;
-    let has_alpha = px.chunks_exact(4).any(|p| p[3] != 0);
-    if !has_alpha {
-        // 老式图标：用 AND 掩码生成透明度（掩码为白 = 透明）
-        let m = if mask.is_null() {
-            None
-        } else {
-            unsafe { read_bits(dc, mask, w, h) }
-        };
-        for (i, p) in px.chunks_exact_mut(4).enumerate() {
-            let transparent = m.as_ref().is_some_and(|m| m[i * 4] != 0);
-            p[3] = if transparent { 0 } else { 255 };
-        }
-    }
-    for p in px.chunks_exact_mut(4) {
-        p.swap(0, 2); // BGRA → RGBA
-    }
-    crate::png::encode_rgba(w as u32, h as u32, &px)
 }
 
 #[cfg(test)]

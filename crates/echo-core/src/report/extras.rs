@@ -91,12 +91,15 @@ pub fn report_extras(
             None => None,
         };
 
-    let top_keys = stats::key_counts(conn, r.range)?
+    let imported = crate::migration::keyboard(conn, r.first, r.last, start, tz)?;
+    let top_keys = imported
+        .merged_keys(stats::key_counts(conn, r.range)?)
         .into_iter()
         .filter_map(|(vk, n)| stats::vk_name(vk).map(|name| (vk, name, n)))
         .take(TOP_KEYS_LEN)
         .collect();
-    let mut top_shortcuts = stats::shortcut_counts(conn, r.first, r.last)?;
+    let mut top_shortcuts =
+        imported.merged_shortcuts(stats::shortcut_counts(conn, r.first, r.last)?);
     top_shortcuts.truncate(TOP_SHORTCUTS_LEN);
 
     // 每个逻辑日最早的开始时刻

@@ -15,6 +15,7 @@ pub mod festival;
 pub mod import;
 pub mod ipc;
 pub mod log;
+pub mod migration;
 pub mod model;
 pub mod notifications;
 pub mod paths;

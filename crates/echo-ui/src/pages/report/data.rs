@@ -32,7 +32,11 @@ pub fn load(
     tz: ConfiguredTz,
 ) -> echo_core::db::Result<Loaded> {
     let conn = db.conn();
-    let since = stats::together_since(conn)?.map(|ts| daytime::logical_day(ts, start, &tz));
+    let since = stats::together_since(conn)?
+        .map(|ts| daytime::logical_day(ts, start, &tz))
+        .into_iter()
+        .chain(echo_core::migration::calendar(conn)?)
+        .min();
     let r = match period {
         ReportPeriod::Week(monday) => report::weekly_report(conn, monday, start, &tz)?,
         ReportPeriod::Month(y, m) => report::monthly_report(conn, y, m, start, &tz)?,

@@ -1,0 +1,231 @@
+// 导入向导仅处理显示和翻页。所有数量来自写入时复核的同一份预览。
+import { Theme } from "../theme.slint";
+import { ScrollView, PageHeader, Label, Divider, Button, ButtonKind, Card, IconButton, Icons } from "../components.slint";
+
+export struct MigrationMetric { name: string, original: string, skip: string, added: string, total: string }
+export struct MigrationEntry { source: int, title: string, detail: string }
+export struct ArchiveApp { batch: string, identity: string, name: string, detail: string, value: string, icon: image }
+export struct ArchiveDay { label: string, detail: string, level: int }
+export global MigrationData {
+    in-out property <bool> open;
+    // 0 选文件 / 1 预览 / 2 历史 / 3 报告 / 4 撤销确认
+    in-out property <int> stage;
+    in-out property <int> source;
+    in-out property <string> filename;
+    in-out property <string> headline;
+    in-out property <string> description;
+    in-out property <string> notes;
+    in-out property <string> error;
+    in-out property <string> status;
+    in-out property <string> busy;
+    in-out property <int> count;
+    in-out property <[MigrationMetric]> metrics;
+    in-out property <[MigrationEntry]> history;
+    in-out property <[MigrationEntry]> days;
+    callback action(string);
+    callback show-batch(int);
+}
+
+component Brand inherits Image {
+    in property <int> kind;
+    width: 32px; height: 32px;
+    image-fit: contain;
+    source: kind == 1 ? @image-url("../../../../assets/import/keystats.png")
+        : kind == 2 ? @image-url("../../../../assets/import/tai-classic.png")
+        : kind == 3 ? @image-url("../../../../assets/import/tai.png")
+        : @image-url("../../../../assets/logo.svg");
+}
+
+component Choice inherits HorizontalLayout {
+    in property <int> kind;
+    in property <string> name;
+    in property <string> description;
+    spacing: Theme.space-16;
+    padding-top: Theme.space-12; padding-bottom: Theme.space-12;
+    cross-axis-alignment: center;
+    Brand { kind: root.kind; }
+    VerticalLayout {
+        spacing: Theme.space-4;
+        horizontal-stretch: 1;
+        Label { text: root.name; style: Theme.body-strong; }
+        Label { text: root.description; style: Theme.caption; color: Theme.text-2; wrap: word-wrap; }
+    }
+    Button {
+        text: "选择文件";
+        enabled: MigrationData.busy == "";
+        clicked => { MigrationData.action("pick"); }
+    }
+}
+
+component MetricRow inherits HorizontalLayout {
+    in property <MigrationMetric> metric;
+    in property <bool> header;
+    spacing: 6px;
+    padding-top: Theme.space-8; padding-bottom: Theme.space-8;
+    for value[i] in [root.metric.name, root.metric.original, root.metric.skip, root.metric.added, root.metric.total]: Label {
+        text: value;
+        color: root.header || i==2 ? Theme.text-2 : Theme.text;
+        style: root.header ? Theme.caption : i==3 ? Theme.body-strong : Theme.body;
+        horizontal-alignment: i==0 ? left : right;
+        horizontal-stretch: i==4 ? 2 : 1;
+        preferred-width: 0px;
+        min-width: 0px;
+        wrap: word-wrap;
+    }
+}
+
+component Difference inherits VerticalLayout {
+    spacing: Theme.space-12;
+    HorizontalLayout {
+        cross-axis-alignment: center;
+        spacing: Theme.space-12;
+        Brand {kind: MigrationData.source;}
+        VerticalLayout {
+            horizontal-stretch: 1;
+            Label {text: MigrationData.headline; style: Theme.heading; wrap: word-wrap;}
+            Label {text: MigrationData.description; color: Theme.text-2; wrap: word-wrap;}
+        }
+    }
+    VerticalLayout {
+        MetricRow { header: true; metric: {name:"统计项",original:"来源合计",skip:"跳过",added:"本次新增",total:"导入前 → 导入后"}; }
+        for m in MigrationData.metrics: VerticalLayout {
+            Divider {}
+            MetricRow { metric: m; }
+        }
+    }
+    Rectangle {
+        background: Theme.surface-2;
+        border-radius: Theme.radius-md;
+        VerticalLayout {
+            padding: Theme.space-16;
+            spacing: Theme.space-4;
+            Label { text: "统计差异"; style: Theme.body-strong; }
+            Label { text: MigrationData.notes; color: Theme.text-2; wrap: word-wrap; }
+        }
+    }
+    property <int> offset: 0;
+    property <bool> expanded: false;
+    property <int> days-count: MigrationData.days.length;
+    changed days-count=>{root.offset=0;}
+    HorizontalLayout {
+        Button {
+            kind: ButtonKind.text;
+            text: root.expanded ? "收起明细" : "逐日明细与跳过原因（" + MigrationData.days.length + " 天）";
+            clicked => { root.expanded = !root.expanded; }
+        }
+        Rectangle {horizontal-stretch: 1;}
+        if root.expanded && MigrationData.days.length > 10: HorizontalLayout {
+            IconButton { icon: Icons.chevron-left; tooltip:"上一页"; enabled: root.offset>0; clicked=>{ root.offset -= 10; } }
+            Label { text: (root.offset/10+1) + " / " + ceil(MigrationData.days.length/10); }
+            IconButton { icon: Icons.chevron-right; tooltip:"下一页"; enabled: root.offset+10<MigrationData.days.length; clicked=>{ root.offset+=10; } }
+        }
+    }
+    if root.expanded: VerticalLayout {
+        for i in min(10,max(0,MigrationData.days.length - root.offset)): VerticalLayout {
+            Divider {}
+            HorizontalLayout {
+                padding-top: 8px; padding-bottom: 8px;spacing: 12px;
+                Label { text: MigrationData.days[root.offset+i].title; width: 100px; }
+                Label { text: MigrationData.days[root.offset+i].detail; color: Theme.text-2; horizontal-stretch: 1; wrap: word-wrap; }
+            }
+        }
+    }
+}
+
+export component MigrationPage {
+    property <int> stage: MigrationData.stage;
+    property <bool> ready: MigrationData.busy == "";
+    changed stage => {content.scroll-y=0;}
+    VerticalLayout {
+        padding-top: Theme.space-12;
+        HorizontalLayout {
+            padding-left: Theme.content-padding; padding-right: Theme.content-padding;
+            PageHeader {
+                title: root.stage==0 ? "导入数据" : root.stage==1 ? "导入预览" : root.stage==2 ? "导入历史" : root.stage==3 ? "导入报告" : "撤销导入";
+                back-label: root.ready ? "上一步" : "";
+                back=>{MigrationData.action("back");}
+                if root.stage==0: Button {text:"导入历史";enabled:root.ready;clicked=>{MigrationData.action("history");}}
+                if root.stage==1: Button {text:"重新选择";enabled:root.ready;clicked=>{MigrationData.action("pick");}}
+                if root.stage==3: Button {text:"查看备份";enabled:root.ready;clicked=>{MigrationData.action("backups");}}
+            }
+        }
+        content := ScrollView {
+            max-content-width: 920px;
+            inset-top: Theme.space-24;
+            spacing: Theme.space-16;
+            if MigrationData.status!="": Label {text:MigrationData.status; color: Theme.text-2; wrap:word-wrap;}
+            if root.stage==0: VerticalLayout {
+                spacing: Theme.space-12;
+                Rectangle {
+                    background: Theme.surface-2;
+                    border-radius: Theme.radius-lg;
+                    VerticalLayout {
+                        padding: Theme.space-24; spacing: Theme.space-8;
+                        Label { text:"将文件拖到这里，或从电脑选择";style:Theme.heading; horizontal-alignment:center; }
+                        Label { text:"自动识别来源，预览后再写入。所有操作仅在本机完成。";color:Theme.text-2;wrap:word-wrap;horizontal-alignment:center;}
+                        HorizontalLayout { alignment:center; padding-top:Theme.space-8;
+                            Button {text:"选择数据文件";icon:Icons.file-text;kind:ButtonKind.primary;enabled:root.ready;clicked=>{ MigrationData.action("pick"); }}
+                        }
+                    }
+                }
+                Label { text:"支持的来源";style:Theme.heading; }
+                VerticalLayout {
+                    Choice {kind:1;name:"KeyStats";description:"在设置中导出当前设备的 JSON，迁移按键、键位、鼠标和应用统计。";}
+                    Divider {}
+                    Choice {kind:2;name:"Tai 1.x";description:"退出 Tai 后选择安装目录下的 Data/data.db，或从设置导出每日、时段 CSV。";}
+                    Divider {}
+                    Choice {kind:3;name:"Tai 2.x";description:"选择 Data/data.db 或每日、时段 CSV。使用自定义换日时建议导出每日 CSV。";}
+                    Divider {}
+                    Choice {kind:0;name:"Echo";description:"选择另一台电脑导出的 echo-export.json，按本机规则合并并保留备份。";}
+                }
+            }
+            if root.stage==1 || root.stage==3: Difference {}
+            if root.stage==2 && MigrationData.history.length==0 && root.ready: Label {text:"还没有第三方导入记录";color:Theme.text-2;}
+            if root.stage==2: VerticalLayout {
+                for item[i] in MigrationData.history: VerticalLayout {
+                    HorizontalLayout {
+                        spacing: Theme.space-12; cross-axis-alignment:center;
+                        padding-top:Theme.space-12; padding-bottom:Theme.space-12;
+                        Brand {kind:item.source;}
+                        VerticalLayout {
+                            horizontal-stretch:1;
+                            Label {text:item.title;style:Theme.body-strong;wrap:word-wrap;}
+                            Label {text:item.detail;color:Theme.text-2;wrap:word-wrap;}
+                        }
+                        Button { text:"撤销";kind:ButtonKind.text;destructive:true;enabled:root.ready;clicked=>{MigrationData.show-batch(i); MigrationData.stage=4;}}
+                        Button { text:"查看报告";enabled:root.ready;clicked=>{MigrationData.show-batch(i);}}
+                    }
+                    Divider {}
+                }
+            }
+            if root.stage==4: VerticalLayout {
+                spacing:Theme.space-12;
+                Label { text: MigrationData.headline; style:Theme.heading; wrap:word-wrap;}
+                Label { text: MigrationData.description; color:Theme.text-2;wrap:word-wrap; }
+                Label { text:"仅移除这一批导入的第三方记录及其报告。之后采集的数据、其他批次和备份文件都会保留。";wrap:word-wrap;}
+            }
+        }
+        Divider {}
+        if MigrationData.error!="": Label {
+            text:MigrationData.error; color:Theme.danger;wrap:word-wrap;
+            horizontal-alignment:center;min-height:36px;
+        }
+        if root.stage!=0 || !root.ready: HorizontalLayout {
+            padding: Theme.space-16;spacing: Theme.space-12;cross-axis-alignment:center;
+            Label {
+                horizontal-stretch:1;style:Theme.caption;color:Theme.text-2;wrap:word-wrap;
+                text:!root.ready ? MigrationData.busy : root.stage==1 ? "写入前自动备份。导入后可在「导入历史」撤销。" : root.stage==2 ? "仅列出第三方历史批次。Echo 合并可通过导入前备份恢复。" : "";
+            }
+            if root.stage==1 && root.ready: Button { text:"取消";clicked=>{ MigrationData.action("back"); } }
+            if root.stage==1 && root.ready: Button {
+                kind:ButtonKind.primary;enabled:MigrationData.count>0;
+                text:MigrationData.count>0 ? "导入 "+MigrationData.count+" 天" : "没有可新增记录";
+                clicked=>{MigrationData.action("commit");}
+            }
+            if root.stage==3 && root.ready: Button {text:"撤销本次导入";destructive:true;kind:ButtonKind.text;clicked=>{MigrationData.stage=4;}}
+            if root.stage==3 && root.ready: Button {text:"查看统计";kind:ButtonKind.primary;clicked=>{MigrationData.action("view");}}
+            if root.stage==4 && root.ready: Button {text:"取消";clicked=>{ MigrationData.stage=3; }}
+            if root.stage==4 && root.ready: Button {text:"确认撤销";kind:ButtonKind.danger;clicked=>{MigrationData.action("undo");}}
+        }
+    }
+}

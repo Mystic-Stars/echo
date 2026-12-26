@@ -277,6 +277,9 @@ fn run(a: &Args) -> Result<(), String> {
 }
 
 #[cfg(test)]
+mod import_test;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::Layout;

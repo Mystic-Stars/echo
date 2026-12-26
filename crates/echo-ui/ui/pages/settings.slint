@@ -5,6 +5,7 @@ import { Theme } from "../theme.slint";
 import { ScrollView, PageHeader, Card, Label, Divider, VDivider, Dropdown, Switch, Button, ButtonKind, Icon, Icons, Bobo, BoboPose } from "../components.slint";
 import { SettingsNav, ThemeChoice, SettingRow, AccentSwatch, AppPicker, ConfirmDialog } from "settings-parts.slint";
 import { DeveloperPanel } from "developer.slint";
+import { MigrationPage, MigrationData } from "migration.slint";
 import { BirthdayPicker, BirthdayData } from "../components/celebrate-birthday.slint";
 
 
@@ -54,7 +55,7 @@ export global SettingsData {
     callback pause(kind: int);
     callback resume();
     in property <bool> picking;
-    out property <bool> data-busy: picking || exporting || deleting || importing;
+    out property <bool> data-busy: picking || exporting || deleting || importing || MigrationData.busy!="";
     out property <bool> can-start: !data-busy && !confirm-delete && !confirm-import;
     in property <bool> exporting;
     in property <string> export-message;
@@ -133,6 +134,9 @@ export component SettingsPage {
         if (self.active-section >= 0) { SettingsData.refresh-section(self.active-section); }
     }
 
+    Rectangle {
+    visible: !MigrationData.open;
+    width: 100%;height:100%;
     VerticalLayout {
         padding-top: Theme.space-12;
         spacing: Theme.space-16;
@@ -400,9 +404,9 @@ export component SettingsPage {
                         }
                         Divider { }
                         SettingRow {
-                            title: "合并导入";
+                            title: "导入数据";
                             description: SettingsData.import-message != "" ? SettingsData.import-message
-                                : "仅支持 Echo 导出的 echo-export.json（最大 64 MiB），可重复导入";
+                                : "从 KeyStats、Tai 或另一台电脑的 Echo 迁移历史记录";
                             description-danger: SettingsData.import-failed;
                             if SettingsData.backup-available: Button {
                                 kind: ButtonKind.text;
@@ -410,7 +414,7 @@ export component SettingsPage {
                                 clicked => { SettingsData.show-backup(); }
                             }
                             Button {
-                                text: SettingsData.importing ? "正在导入…" : "选择 JSON 文件";
+                                text: SettingsData.importing ? "正在导入…" : "导入数据";
                                 icon: Icons.file-text;
                                 enabled: SettingsData.can-start;
                                 clicked => { SettingsData.import-json(); }
@@ -502,6 +506,8 @@ export component SettingsPage {
         }
     }
 
+    }
+    if MigrationData.open: MigrationPage {width: 100%; height:100%;}
     if SettingsData.confirm-import: ConfirmDialog {
         width: root.width;
         height: root.height;

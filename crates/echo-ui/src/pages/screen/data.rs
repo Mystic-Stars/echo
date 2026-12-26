@@ -19,6 +19,7 @@ use crate::pages::live::Stored;
 use std::rc::Rc;
 
 pub struct Job {
+    pub record: echo_core::config::Record,
     pub periodic: bool,
     pub seq: u64,
     pub period: Period,
@@ -32,6 +33,7 @@ pub struct Job {
 pub type IconPixels = Option<(u32, u32, Vec<u8>)>;
 
 pub struct Output {
+    pub history: Option<echo_core::migration::Usage>,
     /// 定时刷新遇到管道超时、落盘竞争或读库失败，保留上次的完整画面。
     pub defer: bool,
     pub seq: u64,
@@ -150,7 +152,18 @@ impl Worker {
         let defer = job.periodic
             && ((daemon_running && delta.is_none())
                 || (db.is_some() && (snapshot.is_none() || queried.is_none())));
+        let mut history = (!job.periodic).then(|| {
+            db.and_then(|db| {
+                echo_core::migration::usage(db.conn(), p.first, p.last, &job.record)
+                    .map_err(|e| echo_core::log_warn!("Tai 历史查询失败：{e}"))
+                    .ok()
+            })
+            .unwrap_or_default()
+        });
         drop(snapshot);
+        if let Some(usage) = &mut history {
+            super::super::archive::fill_icons(usage)
+        }
         if let Some(base) = queried {
             if self.rules != base.rules {
                 self.names.clear();
@@ -219,6 +232,7 @@ impl Worker {
 
         let icons = self.load_icons(&want);
         Output {
+            history,
             defer,
             seq: job.seq,
             view,

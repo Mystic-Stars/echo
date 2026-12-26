@@ -34,6 +34,7 @@
 - 主页和键盘页检查最后输入时间，250 ms 内的变化合并查询。当前屏幕期间和无新输入时约每秒刷新。查询线程只缓存同一只读连接、同一期间、同一 SQLite `data_version` 下的已落盘汇总。每次复制后再并入 `LiveDelta`，并按原始应用 ID 的展示映射聚合。历史期间只在进入、切换时加载，最小化时不做定时查询。
 - 别名和成员关系保存在 `meta.app.display.v1`。原始应用表、前台区间、排除判断和额度按原应用保留。展示规则跟随本机数据库，导入时不套用源文件的 ID。
 - 导入、删除通过按数据目录区分的维护互斥量协调。后台在线时必须先确认 `BeginMaintenance` 暂停并落盘，操作结束释放锁，`EndMaintenance` 或后台下一次检查恢复原暂停截止时间。后台未运行时持有单实例锁。导出使用独立读事务。维护后丢弃旧查询线程的过期结果，避免重用已失效的应用 ID。
+- [第三方导入](IMPORT.md)在预览时读取一次源文件，确认后重新核对记录规则和日期冲突。KeyStats 按源日期补充键鼠汇总，查询时本机记录优先。Tai 应用用时独立展示。两类数据都不生成原生事件，不参与成就和额度提醒。
 - 解锁、累计游标和待庆祝列表在同一事务中提交。系统通知只在成功提交后尝试。卡片按 ID 逐张确认，读改写过程持有 SQLite 写锁。
 
 ## 2. 界面技术：Slint
@@ -66,6 +67,8 @@ Echo/
 ├─ crates/
 │  ├─ echo-core/src/          # 纯逻辑，无 Win32 依赖，可单元测试
 │  │   ├─ db.rs               # schema、迁移、写入、查询
+│  │   ├─ import.rs           # Echo JSON 合并、导入前备份和事务
+│  │   ├─ migration/          # 第三方解析、差异预览、批次管理和历史查询
 │  │   ├─ model.rs            # 数据结构
 │  │   ├─ stats.rs            # 聚合查询（日/周/月）
 │  │   ├─ convert/            # 「换算」系统
@@ -178,6 +181,13 @@ CREATE TABLE achievement (id TEXT PRIMARY KEY, progress INTEGER, unlocked_at INT
 CREATE TABLE ritual_log  (day TEXT, kind TEXT, PRIMARY KEY (day, kind)); -- 防止同一天重复触发
 CREATE TABLE notification_log (ts INTEGER, kind TEXT, title TEXT, body TEXT); -- 通知历史
 CREATE TABLE meta        (key TEXT PRIMARY KEY, value TEXT);  -- schema 版本、安装日期等
+
+-- v3 外部汇总。撤销时按批次级联删除日期和图标，保留本机采集记录。
+CREATE TABLE import_batch (id INTEGER PRIMARY KEY, source TEXT, created INTEGER, report TEXT);
+CREATE TABLE import_day  (kind TEXT, day TEXT, batch INTEGER REFERENCES import_batch(id) ON DELETE CASCADE,
+                          payload TEXT, PRIMARY KEY (kind, day));
+CREATE TABLE import_icon (batch INTEGER REFERENCES import_batch(id) ON DELETE CASCADE,
+                          app TEXT, png BLOB, PRIMARY KEY (batch, app));
 ```
 
 估算：每天几千行，一年下来在 30 MB 以内。超过 90 天的 `input_minute` 可以压缩成小时粒度（可选）。

@@ -11,6 +11,10 @@ import { ScreenPage, ScreenData } from "pages/screen.slint";
 import { KeyboardPage, KeyboardData } from "pages/keyboard.slint";
 import { NotificationsPage, NotificationsData } from "pages/notifications.slint";
 import { SettingsPage, SettingsData } from "pages/settings.slint";
+import { MigrationData } from "pages/migration.slint";
+export { MigrationData }
+export { MigrationMetric, MigrationEntry, ArchiveApp, ArchiveDay } from "pages/migration.slint";
+export { ArchiveData } from "pages/archive.slint";
 import { ReportPage, ReportData, ReportRenderWindow, ReportLongRenderWindow } from "pages/report.slint";
 import { AchievementPage, AchievementData, AchievementCelebration } from "pages/achievement.slint";
 import { DeveloperData } from "pages/developer.slint";
@@ -189,6 +193,10 @@ export component AppWindow inherits Window {
                 if (event.text == ",") { Router.go(Page.settings); return accept; }
             }
             if (event.text == Key.Escape) {
+                if Router.current==Page.settings && MigrationData.open && !SettingsData.confirm-import {
+                    MigrationData.action("back");
+                    return accept;
+                }
                 TooltipState.shown = false;
             }
             reject

@@ -117,6 +117,10 @@ struct Export {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Tables {
+    #[serde(default)]
+    import_batch: Vec<crate::migration::ArchivedBatch>,
+    #[serde(default)]
+    import_day: Vec<crate::migration::ArchivedDay>,
     app: Vec<AppRow>,
     focus_span: Vec<FocusRow>,
     presence_span: Vec<PresenceRow>,
@@ -240,6 +244,10 @@ fn check(valid: bool, msg: &str) -> Result<(), ImportError> {
 }
 
 /// 暂停后台之前读完并验证，不再重新打开用户选择的路径。
+pub(crate) fn from_slice(bytes: &[u8]) -> Result<PreparedImport, ImportError> {
+    serde_json::from_slice::<Export>(bytes)?.validate()
+}
+
 pub fn read_export(path: &Path) -> Result<PreparedImport, ImportError> {
     let file = std::fs::File::open(path)?;
     let meta = file.metadata()?;
@@ -305,8 +313,10 @@ impl Export {
         )?;
         let mut versions = t.meta.iter().filter(|r| r.key == "schema_version");
         check(
-            versions.next().and_then(|r| r.value.parse::<i64>().ok())
-                == Some(crate::db::SCHEMA_VERSION)
+            versions
+                .next()
+                .and_then(|r| r.value.parse::<i64>().ok())
+                .is_some_and(|v| (2..=crate::db::SCHEMA_VERSION).contains(&v))
                 && versions.next().is_none(),
             "缺少数据库版本或版本不兼容",
         )?;
@@ -399,35 +409,45 @@ impl PreparedImport {
         record: &Record,
         backup_dir: &Path,
     ) -> Result<ImportSummary, ImportError> {
-        std::fs::create_dir_all(backup_dir)?;
-        let path = backup_dir.join(format!(
-            "echo-before-import-{}.db",
-            time::OffsetDateTime::now_utc().unix_timestamp_nanos()
-        ));
-        let version = data_version(conn)?;
-        let dest = path
-            .to_str()
-            .ok_or_else(|| ImportError::Format("备份目录无效".into()))?;
-        drop(std::fs::File::create_new(&path)?);
-        if let Err(e) = conn.execute("VACUUM INTO ?1", [dest]) {
-            let _ = std::fs::remove_file(&path);
-            return Err(e.into());
-        }
-        std::fs::OpenOptions::new()
-            .write(true)
-            .open(&path)?
-            .sync_all()?;
-        let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
-        check(
-            version == data_version(&tx)?,
-            "备份期间数据库已变化，请重试",
-        )?;
+        let (tx, path) = backup_transaction(conn, backup_dir)?;
         let mut summary = self.merge(&tx, record)?;
         tx.commit()?;
         summary.backup_path = path;
         Ok(summary)
     }
+}
 
+pub(crate) fn backup_transaction<'a>(
+    conn: &'a Connection,
+    backup_dir: &Path,
+) -> Result<(Transaction<'a>, PathBuf), ImportError> {
+    std::fs::create_dir_all(backup_dir)?;
+    let path = backup_dir.join(format!(
+        "echo-before-import-{}.db",
+        time::OffsetDateTime::now_utc().unix_timestamp_nanos()
+    ));
+    let version = data_version(conn)?;
+    let dest = path
+        .to_str()
+        .ok_or_else(|| ImportError::Format("备份目录无效".into()))?;
+    drop(std::fs::File::create_new(&path)?);
+    if let Err(e) = conn.execute("VACUUM INTO ?1", [dest]) {
+        let _ = std::fs::remove_file(&path);
+        return Err(e.into());
+    }
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&path)?
+        .sync_all()?;
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    check(
+        version == data_version(&tx)?,
+        "备份期间数据库已变化，请重试",
+    )?;
+    Ok((tx, path))
+}
+
+impl PreparedImport {
     fn merge(self, tx: &Transaction, record: &Record) -> Result<ImportSummary, ImportError> {
         let t = self.0;
         let mut s = ImportSummary::default();
@@ -455,6 +475,10 @@ impl PreparedImport {
         s.notifications = merge_notifications(tx, &t.notification_log)?;
         s.added += s.notifications;
         s.skipped += t.notification_log.len() - s.notifications;
+        let (added, skipped) =
+            crate::migration::store::restore(tx, record, t.import_batch, t.import_day)?;
+        s.added += added;
+        s.skipped += skipped;
         if s.input_minutes + s.focus_spans + s.sys_events > 0 {
             // 下一次评估从头统计。保留本机待庆祝队列、安装日期及其他 meta。
             tx.execute(

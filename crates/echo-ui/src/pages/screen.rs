@@ -9,7 +9,7 @@ mod charts;
 mod data;
 mod detail;
 mod display;
-mod period;
+pub(super) mod period;
 mod view;
 
 /// 应用图标 PNG 解码器与主页共用同一份实现。
@@ -226,6 +226,7 @@ impl ScreenState {
         let seq = self.seq.get() + 1;
         self.seq.set(seq);
         let job = data::Job {
+            record: self.ctx.config().record.clone(),
             periodic,
             seq,
             period: self.period.get(),
@@ -322,6 +323,9 @@ impl ScreenState {
         if out.defer {
             return;
         }
+        if let Some(history) = out.history {
+            super::archive::usage(&ui, history, self.period.get());
+        }
         convert::apply_view(&d, &out.view, &self.view.borrow());
         self.view.replace(out.view);
         self.sync_rows();
@@ -336,6 +340,14 @@ impl ScreenState {
 }
 
 /// 维护提交后断开缓存旧应用 ID 的查询线程，忽略已经投递到 UI 的旧结果。
+pub(super) fn show_date(date: Date) {
+    STATE.with(|s| {
+        if let Some(s) = s.borrow().as_ref() {
+            s.close_app();
+            s.navigate(Period::containing(Mode::Day, date));
+        }
+    });
+}
 pub(super) fn data_changed() {
     STATE.with(|slot| {
         let Some(state) = slot.borrow().clone() else {

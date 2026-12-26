@@ -258,7 +258,8 @@ pub fn build(
 
     let total_keys = s.total_keys;
     KeyboardView {
-        has_data: s.shortcuts.iter().any(|(_, n)| *n > 0)
+        has_data: s.imported.days > 0
+            || s.shortcuts.iter().any(|(_, n)| *n > 0)
             || total_keys > 0
             || key_total > 0
             || m.clicks() > 0

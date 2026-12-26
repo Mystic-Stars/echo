@@ -25,6 +25,8 @@ pub const DATA_TABLES: &[&str] = &[
     "achievement",
     "ritual_log",
     "notification_log",
+    "import_day",
+    "import_batch",
 ];
 
 /// 删除全部数据时保留的 meta 键。

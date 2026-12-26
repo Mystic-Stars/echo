@@ -556,6 +556,12 @@ fn keyboard(l: &mut Long, r: &Report, x: &ReportExtras) {
             format_amount(convert::essays(r.input.keys))
         );
     }
+    if r.keyboard.imported_days > 0 {
+        l.keys_note = format!(
+            "含 KeyStats 的 {} 天历史汇总，按原日期统计",
+            r.keyboard.imported_days
+        );
+    }
     let top = x.top_keys.first().map_or(1, |k| k.2.max(1));
     l.top_keys = x
         .top_keys

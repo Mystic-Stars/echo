@@ -12,6 +12,7 @@ use crate::app::AppCtx;
 
 pub mod achievement;
 mod app_picker;
+pub(crate) mod archive;
 pub mod home;
 pub mod keyboard;
 mod live;

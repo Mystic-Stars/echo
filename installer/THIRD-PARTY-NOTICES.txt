@@ -82,9 +82,18 @@ Apache-2.0 全文：https://www.apache.org/licenses/LICENSE-2.0
   serde, serde_json       MIT OR Apache-2.0   Copyright (c) David Tolnay, Erick Tryzelaar
   toml                    MIT OR Apache-2.0   Copyright (c) The toml-rs developers
   time                    MIT OR Apache-2.0   Copyright (c) Jacob Pratt, Time contributors
+  csv                     MIT OR Unlicense    Andrew Gallant
+  chrono, chrono-tz       MIT OR Apache-2.0   Chrono contributors, Tom Meadows and contributors
   Rust 标准库             MIT OR Apache-2.0   Copyright (c) The Rust Project Developers
 
 Slint 的间接依赖以各自许可为准（多数为 MIT / Apache-2.0 / Zlib / BSD）。
+
+Import source icons (MIT License)
+  KeyStats 1.58   Copyright (c) 2026 pipizhu
+  https://github.com/debugtheworldbot/keyStats/tree/v1.58/KeyStats.Windows/KeyStats/Resources/Icons
+  Tai 1.5.0.6 and 2.9.0   Copyright (c) 2022 Plan shit
+  https://github.com/woijfwefw/Tai/blob/1.5.0.6/UI/Resources/Icons/tai.ico
+  https://github.com/woijfwefw/Tai/blob/v2.9.0/rust/app/src-tauri/icons/128x128.png
 
 MIT License
 

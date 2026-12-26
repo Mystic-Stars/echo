@@ -23,6 +23,7 @@ use crate::{AppWindow, KeyboardData, KeyboardHour, KeyboardKey, KeyboardShortcut
 use view::Period;
 
 struct KeyboardState {
+    anchor: Cell<Option<time::Date>>,
     ui: slint::Weak<AppWindow>,
     ctx: Rc<AppCtx>,
     tx: RefCell<Option<mpsc::Sender<data::Job>>>,
@@ -42,6 +43,7 @@ thread_local! {
 
 pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
     let state = Rc::new(KeyboardState {
+        anchor: Cell::new(None),
         ui: ui.as_weak(),
         ctx: ctx.clone(),
         tx: RefCell::new(None),
@@ -53,6 +55,8 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         hours: Rc::new(VecModel::default()),
     });
     STATE.with(|s| *s.borrow_mut() = Some(state.clone()));
+    ui.global::<crate::ArchiveData>().on_shift(shift);
+    super::archive::setup(ui, ctx);
 
     let d = ui.global::<KeyboardData>();
     setup_shortcuts(ui, ctx);
@@ -81,6 +85,7 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         STATE.with(|slot| {
             if let Some(s) = slot.borrow().as_ref()
                 && !s.busy.get()
+                && s.anchor.get().is_none()
             {
                 s.refresh(true);
             }
@@ -126,6 +131,50 @@ fn setup_shortcuts(ui: &AppWindow, ctx: &Rc<AppCtx>) {
     });
 }
 
+pub(super) fn show_date(date: time::Date) {
+    STATE.with(|s| {
+        if let Some(s) = s.borrow().as_ref()
+            && let Some(ui) = s.ui.upgrade()
+        {
+            ui.global::<KeyboardData>().set_period(0);
+            s.anchor.set(Some(date));
+            s.refresh(false);
+        }
+    });
+}
+
+fn shift(delta: i32) {
+    use super::screen::period::{Mode, Period as Span};
+    STATE.with(|s| {
+        if let Some(s) = s.borrow().as_ref() {
+            let cfg = s.ctx.config();
+            let today = echo_core::daytime::logical_day(
+                crate::clock::now_unix(),
+                cfg.day_start(),
+                &cfg.record.time_zone(),
+            );
+            let mode = match s.period() {
+                Period::Today => Mode::Day,
+                Period::Week => Mode::Week,
+                Period::Month => Mode::Month,
+            };
+            let current = Span::containing(mode, s.anchor.get().unwrap_or(today));
+            let next = if delta < 0 {
+                current.prev()
+            } else {
+                current.next()
+            };
+            if next.first.year() >= 1970 {
+                s.anchor.set(
+                    (delta != 0 && !next.contains(today) && next.first < today)
+                        .then_some(next.first),
+                );
+                s.refresh(false);
+            }
+        }
+    });
+}
+
 impl KeyboardState {
     fn period(&self) -> Period {
         self.ui.upgrade().map_or(Period::Today, |ui| {
@@ -139,6 +188,8 @@ impl KeyboardState {
             return;
         }
         let job = data::Job {
+            anchor: self.anchor.get(),
+            record: self.ctx.config().record.clone(),
             periodic,
             period: self.period(),
             day_start: self.ctx.config().day_start(),
@@ -169,6 +220,10 @@ impl KeyboardState {
         }
         if out.defer {
             return;
+        }
+        ui.global::<crate::ArchiveData>().set_past(out.past);
+        if let Some((first, last, archive)) = out.archive {
+            super::archive::keyboard(&ui, archive, first, last);
         }
         let v = out.view;
         let d = ui.global::<KeyboardData>();

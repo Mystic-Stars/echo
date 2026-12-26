@@ -17,6 +17,8 @@ use crate::pages::live::Stored;
 
 /// 一次刷新请求（界面线程发出）。
 pub struct Job {
+    pub anchor: Option<Date>,
+    pub record: echo_core::config::Record,
     pub periodic: bool,
     pub period: Period,
     pub day_start: DayStart,
@@ -25,6 +27,8 @@ pub struct Job {
 }
 
 pub struct Output {
+    pub past: bool,
+    pub archive: Option<(Date, Date, echo_core::migration::HistoricalInput)>,
     /// 定时刷新遇到管道超时、落盘竞争或读库失败，保留上次的完整画面。
     pub defer: bool,
     pub period: Period,
@@ -53,6 +57,7 @@ pub fn period_days(period: Period, today: Date) -> (Date, Date) {
 
 fn empty_summary(range: TimeRange) -> KeyboardSummary {
     KeyboardSummary {
+        imported: Default::default(),
         range,
         total_keys: 0,
         keys: Vec::new(),
@@ -146,7 +151,7 @@ impl Worker {
             }
         });
         let today = daytime::logical_day(now, start, &tz);
-        let (first, last) = period_days(job.period, today);
+        let (first, last) = period_days(job.period, job.anchor.unwrap_or(today));
 
         let range = TimeRange::from(daytime::days_range(first, last, start, &tz));
         let queried = db.and_then(|db| {
@@ -159,6 +164,13 @@ impl Worker {
         let defer = job.periodic
             && ((daemon_running && delta.is_none())
                 || (db.is_some() && (snapshot.is_none() || queried.is_none())));
+        let icons = if !job.periodic
+            && let (Some(db), Some(k)) = (db, &queried)
+        {
+            echo_core::migration::app_icons(db.conn(), &k.imported.apps).unwrap_or_default()
+        } else {
+            Default::default()
+        };
         drop(snapshot);
         self.stored = stored;
         let mut summary = queried.unwrap_or_else(|| empty_summary(range));
@@ -166,10 +178,37 @@ impl Worker {
             merge_delta(&mut summary, d, first, last, &tz);
         }
 
+        summary.imported.icons = icons;
+        let mut view = view::build(job.period, today, first, last, &summary);
+        let past = last < today;
+        if past {
+            view.range_label = if first == last {
+                first.to_string()
+            } else {
+                format!("{first} – {last}")
+            };
+            for text in [
+                &mut view.keys_line,
+                &mut view.mouse.clicks_line,
+                &mut view.mouse.scroll_line,
+                &mut view.mouse.distance_line,
+            ] {
+                *text = text
+                    .replace("今天", "这天")
+                    .replace("本周", "这周")
+                    .replace("这个月", "该月");
+            }
+        }
+        summary
+            .imported
+            .apps
+            .retain(|_, a| !job.record.is_excluded(&a.name));
         Output {
+            past,
+            archive: (!job.periodic).then_some((first, last, summary.imported)),
             defer,
             period: job.period,
-            view: view::build(job.period, today, first, last, &summary),
+            view,
         }
     }
 }

@@ -361,6 +361,9 @@ fn keyboard(r: &Report) -> Card {
             format_amount(convert::book_pages(k.total_keys))
         );
     }
+    if k.imported_days > 0 {
+        c.detail = format!("含 KeyStats 的 {} 天历史汇总", k.imported_days);
+    }
     let mut key = Row::stat("最常按的键", String::new(), "还没有记录".into());
     if let (Some((_, n)), Some(name)) = (k.top_key, k.top_key_name) {
         key.keys = vec![name.to_string()];

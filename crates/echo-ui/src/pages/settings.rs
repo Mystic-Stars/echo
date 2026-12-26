@@ -5,6 +5,7 @@
 //! - 暂停 / 恢复 / 状态走 daemon 管道；导入和删除使用后台维护模式；
 //! - 导入、导出、删除排在同一设置线程，结果用 `slint::invoke_from_event_loop` 交回界面线程。
 
+pub(crate) mod migration;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -32,7 +33,6 @@ const DAY_START_SLOTS: i32 = 13;
 struct State {
     /// 最近一次导出的目录（「打开文件夹」用）
     export_dir: RefCell<Option<PathBuf>>,
-    pending_import: RefCell<Option<PathBuf>>,
     /// 只有最近一次请求可以更新状态（切页、手动刷新、暂停/恢复可能相继发生）。
     status_seq: Arc<AtomicU64>,
 }
@@ -430,17 +430,11 @@ fn setup_privacy(ui: &AppWindow, ctx: &Rc<AppCtx>, state: &Rc<State>) {
         }
     });
 
-    let (weak, s) = (ui.as_weak(), state.clone());
-    data.on_import_json(move || {
-        if let Some(ui) = weak.upgrade() {
-            select_import(&ui, &s);
-        }
-    });
-
-    let (weak, c, s) = (ui.as_weak(), ctx.clone(), state.clone());
+    migration::setup(ui, ctx);
+    let (weak, c) = (ui.as_weak(), ctx.clone());
     data.on_decide_import(move |confirmed| {
         if let Some(ui) = weak.upgrade() {
-            decide_import(&ui, &c, &s, confirmed);
+            decide_import(&ui, &c, confirmed);
         }
     });
 
@@ -601,28 +595,6 @@ fn guarded<T>(
         .unwrap_or_else(|_| Err("操作意外中断，请检查数据和后台状态".into()))
 }
 
-fn select_import(ui: &AppWindow, state: &State) {
-    let data = ui.global::<SettingsData>();
-    if !data.get_can_start() {
-        return;
-    }
-    data.set_picking(true);
-    let picked = choose(crate::window::hwnd(), Pick::Json);
-    data.set_picking(false);
-    match picked {
-        Ok(None) => {}
-        Err(e) => {
-            data.set_import_failed(true);
-            data.set_import_message(e.into());
-        }
-        Ok(Some(path)) => {
-            data.set_import_name(display_filename(&path).into());
-            *state.pending_import.borrow_mut() = Some(path);
-            data.set_confirm_import(true);
-        }
-    }
-}
-
 fn display_filename(path: &Path) -> String {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let mut chars = name.chars();
@@ -633,12 +605,12 @@ fn display_filename(path: &Path) -> String {
     short
 }
 
-fn decide_import(ui: &AppWindow, ctx: &AppCtx, state: &State, confirmed: bool) {
+fn decide_import(ui: &AppWindow, ctx: &AppCtx, confirmed: bool) {
     let data = ui.global::<SettingsData>();
     if !data.get_confirm_import() || data.get_data_busy() || data.get_confirm_delete() {
         return;
     }
-    let path = state.pending_import.borrow_mut().take();
+    let path = migration::take_echo();
     let Some(path) = path.filter(|_| confirmed) else {
         data.set_confirm_import(false);
         return;
@@ -648,11 +620,12 @@ fn decide_import(ui: &AppWindow, ctx: &AppCtx, state: &State, confirmed: bool) {
     data.set_import_message("正在校验、备份并合并数据…".into());
     let weak = ui.as_weak();
     ctx.pipe.enqueue(move |pipe| {
-        let result = guarded(|| import_from_file(pipe, &path));
+        let result = guarded(|| import_echo(pipe, path));
         let _ = weak.upgrade_in_event_loop(move |ui| {
             let data = ui.global::<SettingsData>();
             data.set_importing(false);
             data.set_confirm_import(false);
+            ui.global::<crate::MigrationData>().set_open(false);
             match result {
                 Ok((summary, warning)) => {
                     invalidate_statistics();
@@ -717,8 +690,10 @@ fn import_message(s: &ImportSummary, warning: Option<&str>) -> String {
     message
 }
 
-fn import_from_file(pipe: &str, path: &Path) -> Result<(ImportSummary, Option<String>), String> {
-    let prepared = echo_core::import::read_export(path).map_err(|e| e.to_string())?;
+fn import_echo(
+    pipe: &str,
+    prepared: echo_core::import::PreparedImport,
+) -> Result<(ImportSummary, Option<String>), String> {
     crate::maintenance::run(pipe, || {
         let config_path = echo_core::paths::config_path().map_err(|e| e.to_string())?;
         let config = echo_core::config::Config::load(&config_path)

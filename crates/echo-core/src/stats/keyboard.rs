@@ -52,6 +52,7 @@ impl MouseSummary {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct KeyboardSummary {
+    pub imported: crate::migration::HistoricalInput,
     pub range: TimeRange,
     /// 总按键数（input_minute，排除应用不计）
     pub total_keys: i64,
@@ -114,13 +115,20 @@ pub fn keyboard_summary(
     tz: &dyn TimeZone,
 ) -> Result<KeyboardSummary> {
     let range = TimeRange::from(daytime::days_range(first, last, start, tz));
-    let totals = input_totals(conn, range)?;
+    let imported = crate::migration::keyboard(conn, first, last, start, tz)?;
+    let mut totals = input_totals(conn, range)?;
+    totals.add(&imported.input);
+    let mut hourly = keys_by_local_hour(conn, range, tz)?;
+    for (hour, n) in hourly.iter_mut().zip(imported.hours) {
+        *hour += n;
+    }
     Ok(KeyboardSummary {
         range,
         total_keys: totals.keys,
-        keys: key_heatmap(conn, range)?,
-        shortcuts: shortcut_counts(conn, first, last)?,
-        hourly: keys_by_local_hour(conn, range, tz)?,
+        keys: to_heat(&imported.merged_keys(key_counts(conn, range)?)),
+        shortcuts: imported.merged_shortcuts(shortcut_counts(conn, first, last)?),
+        hourly,
+        imported,
         mouse: MouseSummary::from_counts(&totals),
     })
 }
