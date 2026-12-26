@@ -86,7 +86,7 @@ fn run(args: &content::CardArgs) -> Result<(), slint::PlatformError> {
     let ui = CardWindow::new()?;
     let t = ui.global::<Theme>();
     t.set_font_family(family.into());
-    t.set_accent_preset(cfg.appearance.accent.index() as i32);
+    theme::apply_appearance(&t, &cfg.appearance);
     t.set_dark(theme::resolve_dark(cfg.appearance.theme));
     t.set_system_reduce_motion(theme::system_reduce_motion());
     let b = t.get_border();

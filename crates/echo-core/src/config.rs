@@ -736,12 +736,19 @@ mod tests {
 
     #[test]
     fn font_size_roundtrip_and_index() {
-        for (i, size) in FontSize::ALL.into_iter().enumerate() {
+        let expected_scales = [
+            (FontSize::Small, 0.9),
+            (FontSize::Normal, 1.0),
+            (FontSize::Large, 1.1),
+            (FontSize::ExtraLarge, 1.2),
+        ];
+        for (i, (size, scale)) in expected_scales.into_iter().enumerate() {
+            assert_eq!(FontSize::ALL[i], size);
             assert_eq!(size.index(), i);
             assert_eq!(FontSize::from_index(i), size);
             assert_eq!(FontSize::parse(size.as_str()), Some(size));
             assert!(!size.label().is_empty());
-            assert!(size.scale() > 0.0);
+            assert!((size.scale() - scale).abs() < 1e-6);
         }
         assert_eq!(FontSize::from_index(99), FontSize::Normal);
         assert_eq!(FontSize::parse(" EXTRA_LARGE "), Some(FontSize::ExtraLarge));

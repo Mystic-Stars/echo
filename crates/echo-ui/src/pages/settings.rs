@@ -196,9 +196,12 @@ fn load_from_config(ui: &AppWindow, ctx: &AppCtx) {
 fn setup_appearance(ui: &AppWindow, ctx: &Rc<AppCtx>) {
     let data = ui.global::<SettingsData>();
 
-    let (weak, c) = (ui.as_weak(), ctx.clone());
+    let accent_gen = Arc::new(AtomicU64::new(0));
+
+    let (weak, c, epoch) = (ui.as_weak(), ctx.clone(), accent_gen.clone());
     data.on_set_accent(move |i| {
         let Some(ui) = weak.upgrade() else { return };
+        epoch.fetch_add(1, Ordering::AcqRel);
         let next = theme::accent_from_index(i);
         if !c.try_update_config(|cfg| {
             cfg.appearance.accent = next;
@@ -213,16 +216,24 @@ fn setup_appearance(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         theme::apply(&ui, &c.config().appearance);
     });
 
-    let (weak, c) = (ui.as_weak(), ctx.clone());
+    let (weak, c, epoch) = (ui.as_weak(), ctx.clone(), accent_gen.clone());
     data.on_set_custom_accent(move |hex| {
         let Some(ui) = weak.upgrade() else { return };
+        epoch.fetch_add(1, Ordering::AcqRel);
         let d = ui.global::<SettingsData>();
         let Some(rgb) = echo_core::config::parse_hex_color(hex.as_str()) else {
             d.set_custom_accent_error("请输入 6 位十六进制颜色，如 #6366F1".into());
             return;
         };
         let formatted = echo_core::config::format_hex_color(rgb);
+        let prev_hex = c
+            .config()
+            .appearance
+            .custom_accent
+            .clone()
+            .unwrap_or_else(|| "#F27A3E".to_string());
         if !c.try_update_config(|cfg| cfg.appearance.custom_accent = Some(formatted.clone())) {
+            d.set_custom_accent_hex(prev_hex.into());
             d.set_custom_accent_error("保存失败，请检查配置文件是否可写".into());
             return;
         }
@@ -232,12 +243,13 @@ fn setup_appearance(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         theme::apply(&ui, &c.config().appearance);
     });
 
-    let (weak, c) = (ui.as_weak(), ctx.clone());
+    let (weak, c, epoch) = (ui.as_weak(), ctx.clone(), accent_gen);
     let picking_color = Arc::new(std::sync::atomic::AtomicBool::new(false));
     data.on_pick_custom_accent(move || {
         if picking_color.swap(true, Ordering::AcqRel) {
             return;
         }
+        let expected_epoch = epoch.fetch_add(1, Ordering::AcqRel) + 1;
         let initial = c
             .config()
             .appearance
@@ -247,6 +259,7 @@ fn setup_appearance(ui: &AppWindow, ctx: &Rc<AppCtx>) {
             .unwrap_or((0xF2, 0x7A, 0x3E));
         let weak = weak.clone();
         let flag = picking_color.clone();
+        let epoch = epoch.clone();
         let spawned = std::thread::Builder::new()
             .name("color-picker".into())
             .spawn(move || {
@@ -255,6 +268,9 @@ fn setup_appearance(ui: &AppWindow, ctx: &Rc<AppCtx>) {
                 if let Some(rgb) = picked {
                     let formatted = echo_core::config::format_hex_color(rgb);
                     let _ = slint::invoke_from_event_loop(move || {
+                        if epoch.load(Ordering::Acquire) != expected_epoch {
+                            return;
+                        }
                         if let Some(ui) = weak.upgrade() {
                             ui.global::<SettingsData>()
                                 .invoke_set_custom_accent(formatted.into());

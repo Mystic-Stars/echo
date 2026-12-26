@@ -51,7 +51,7 @@ pub fn resolve_dark(mode: ThemeMode) -> bool {
     }
 }
 
-/// 按 WCAG 相对亮度判断在强调色底上是否应使用深色文字。
+/// 按 WCAG 对比度比较白字（`#FFFFFF`）与深字（`#191817`），选择对比度更高的一侧。
 pub fn needs_dark_text((r, g, b): (u8, u8, u8)) -> bool {
     let channel = |c: u8| -> f64 {
         let v = f64::from(c) / 255.0;
@@ -62,7 +62,10 @@ pub fn needs_dark_text((r, g, b): (u8, u8, u8)) -> bool {
         }
     };
     let luma = 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
-    luma > 0.42
+    let contrast_white = 1.05 / (luma + 0.05);
+    // `#191817` 的相对亮度约 0.008568
+    let contrast_dark = (luma + 0.05) / (0.008_568 + 0.05);
+    contrast_dark > contrast_white
 }
 
 /// 打开 Windows 原生拾色器对话框（`comdlg32.dll::ChooseColorW`），返回选中的 RGB。
@@ -110,9 +113,8 @@ pub fn pick_color_dialog(initial: (u8, u8, u8)) -> Option<(u8, u8, u8)> {
     Some((r, g, b))
 }
 
-/// 应用外观设置（启动时、设置页修改时调用；仅对发生变化的属性写入，避免不必要的整树重排）。
-pub fn apply(ui: &AppWindow, appearance: &Appearance) {
-    let theme = ui.global::<Theme>();
+/// 将外观配置中的强调色（预设或自定义）、字体家族与文字大小同步到任意窗口的 `Theme` 全局。
+pub fn apply_appearance(theme: &Theme<'_>, appearance: &Appearance) {
     let preset = appearance.accent.index() as i32;
     if theme.get_accent_preset() != preset {
         theme.set_accent_preset(preset);
@@ -137,6 +139,21 @@ pub fn apply(ui: &AppWindow, appearance: &Appearance) {
         theme.set_use_custom_accent(false);
     }
 
+    let family = crate::fonts::resolve_family(appearance.font_family.as_deref());
+    if theme.get_font_family().as_str() != family {
+        theme.set_font_family(family.into());
+    }
+    let scale = appearance.font_size.scale();
+    if (theme.get_font_scale() - scale).abs() > 1e-4 {
+        theme.set_font_scale(scale);
+    }
+}
+
+/// 应用外观设置（启动时、设置页修改时调用；仅对发生变化的属性写入，避免不必要的整树重排）。
+pub fn apply(ui: &AppWindow, appearance: &Appearance) {
+    let theme = ui.global::<Theme>();
+    apply_appearance(&theme, appearance);
+
     let dark = resolve_dark(appearance.theme);
     if theme.get_dark() != dark {
         theme.set_dark(dark);
@@ -145,15 +162,6 @@ pub fn apply(ui: &AppWindow, appearance: &Appearance) {
     let reduce = system_reduce_motion();
     if theme.get_system_reduce_motion() != reduce {
         theme.set_system_reduce_motion(reduce);
-    }
-
-    let family = crate::fonts::resolve_family(appearance.font_family.as_deref());
-    if theme.get_font_family().as_str() != family {
-        theme.set_font_family(family.into());
-    }
-    let scale = appearance.font_size.scale();
-    if (theme.get_font_scale() - scale).abs() > 1e-4 {
-        theme.set_font_scale(scale);
     }
 }
 

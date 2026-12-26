@@ -176,6 +176,7 @@ fn render(a: &RenderArgs) -> i32 {
             Some(long) => render_long(
                 &window,
                 a,
+                &config.appearance,
                 cards::long_to_slint(long, &loaded.icons),
                 family,
             ),
@@ -201,8 +202,11 @@ fn render(a: &RenderArgs) -> i32 {
     };
     let theme = ui.global::<Theme>();
     theme.set_font_family(family.into());
+    crate::theme::apply_appearance(&theme, &config.appearance);
     theme.set_dark(a.dark);
-    theme.set_accent_preset(a.accent.index() as i32);
+    if !theme.get_use_custom_accent() {
+        theme.set_accent_preset(a.accent.index() as i32);
+    }
     theme.set_system_reduce_motion(true);
     let models: Vec<_> = list.into_iter().map(cards::to_slint).collect();
     ui.set_cards(ModelRc::from(Rc::new(VecModel::from(models))));
@@ -223,6 +227,7 @@ fn render(a: &RenderArgs) -> i32 {
 fn render_long(
     window: &Rc<MinimalSoftwareWindow>,
     a: &RenderArgs,
+    appearance: &echo_core::config::Appearance,
     data: crate::ReportLongData,
     family: impl Into<slint::SharedString>,
 ) -> i32 {
@@ -235,8 +240,11 @@ fn render_long(
     };
     let theme = ui.global::<Theme>();
     theme.set_font_family(family.into());
+    crate::theme::apply_appearance(&theme, appearance);
     theme.set_dark(a.dark);
-    theme.set_accent_preset(a.accent.index() as i32);
+    if !theme.get_use_custom_accent() {
+        theme.set_accent_preset(a.accent.index() as i32);
+    }
     theme.set_system_reduce_motion(true);
     ui.set_data(data);
 
