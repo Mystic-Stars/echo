@@ -26,15 +26,28 @@ fn pick<'a>(options: &[&'a str], day: Date, salt: u64) -> &'a str {
 pub fn reminder_message(kind: &ReminderKind, day: Date) -> Message {
     match kind {
         ReminderKind::Sedentary { minutes } => Message {
-            title: pick(&["歇一会儿吧", "起来动一动", "伸个懒腰"], day, 300).to_string(),
+            title: pick(
+                &[
+                    "歇一会儿吧",
+                    "一起活动一下？",
+                    "坐了有一会儿了",
+                    "起来透口气？",
+                ],
+                day,
+                300,
+            )
+            .to_string(),
             body: format!(
                 "已经陪你坐了 {}，{}",
                 format_duration(i64::from(*minutes) * 60),
                 pick(
                     &[
-                        "站起来走两步，我在这儿等你",
-                        "喝口水，看看窗外",
-                        "肩膀放松一下，会舒服一点"
+                        "去走两步？我在这儿等你",
+                        "要一起去接杯水吗？",
+                        "我先伸个懒腰，你来不来？",
+                        "要不要去窗边站一会儿？",
+                        "趁这会儿转转肩膀吧",
+                        "起来走一小圈怎么样？",
                     ],
                     day,
                     301,
@@ -44,11 +57,14 @@ pub fn reminder_message(kind: &ReminderKind, day: Date) -> Message {
             illustration: "bobo-tea",
         },
         ReminderKind::EyeCare => Message {
-            title: "看看远处".to_string(),
+            title: pick(&["看看远处", "眼睛也歇一歇", "一起看会儿窗外？"], day, 304).to_string(),
             body: pick(
                 &[
                     "找个 6 米外的地方，看 20 秒",
                     "让眼睛休息 20 秒，看看远一点的东西",
+                    "远处有树吗？看看树梢，歇 20 秒",
+                    "挑个远一点的地方，一起看 20 秒吧",
+                    "看远处 20 秒，我在这儿等你",
                 ],
                 day,
                 302,
@@ -62,7 +78,14 @@ pub fn reminder_message(kind: &ReminderKind, day: Date) -> Message {
             body: format!(
                 "已经过了 {after}，{}",
                 pick(
-                    &["记得早点休息", "我先裹上毯子陪你", "忙完这件就睡吧"],
+                    &[
+                        "要不要先存个档，明天接着来？",
+                        "我先裹上毯子陪你",
+                        "困了就先睡吧，咱们明天见",
+                        "我有点困了，你呢？",
+                        "还有事要忙的话，我陪你收个尾",
+                        "怕你忘了时间，轻轻提醒一声",
+                    ],
                     day,
                     303
                 )

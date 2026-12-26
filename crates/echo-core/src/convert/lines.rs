@@ -5,7 +5,9 @@
 
 use time::Date;
 
-use super::{format_amount, format_duration, pick_fun, stable_index};
+use super::{
+    book_pages, daily, format_amount, format_count, format_duration, stable_index, track_laps,
+};
 use crate::daytime::{TimeZone, local_hour};
 use crate::model::InputCounts;
 
@@ -91,48 +93,81 @@ pub struct DailyContext {
     pub days_together: i64,
 }
 
-const MORNING_EMPTY: &[&str] = &["新的一天开始啦", "早呀，今天也慢慢来", "泡杯茶，我们出发～"];
-const NOON_LINES: &[&str] = &["记得好好吃午饭", "中午了，站起来伸个懒腰吧"];
-const EVENING_LINES: &[&str] = &["今天辛苦了", "晚上的时间，留点给自己吧"];
-const LATE_LINES: &[&str] = &["夜深了，我陪着你", "月亮都困了", "这么晚还在呀，记得早点睡"];
+const MORNING_LINES: &[&str] = &[
+    "早，我这杯茶还烫着",
+    "来啦，今天从哪儿开始？",
+    "我也刚醒，先陪你坐一会儿",
+    "早，昨晚睡得好吗？",
+    "早餐吃了什么？我有点好奇",
+    "今天想先听首什么歌？",
+    "你慢慢来，我先吹吹茶",
+    "见到你了，早安",
+];
+const NOON_LINES: &[&str] = &[
+    "中午吃什么，想好了吗？",
+    "我给你留了个靠窗的位子",
+    "饭点到了，我也有点饿了",
+    "吃完饭，要一起出去走走吗？",
+    "要是想眯一会儿，我就小点声",
+    "午休想听歌，还是想安静会儿？",
+    "去吃饭的话，我在这儿等你",
+    "一到中午就想念家里的菜",
+];
+const AFTERNOON_LINES: &[&str] = &[
+    "下午好，要分你一块饼干吗？",
+    "你忙你的，我在这儿坐坐",
+    "一起伸个懒腰？",
+    "这会儿喝茶，还是喝咖啡？",
+    "想歇一会儿的话，我陪你发呆",
+    "你那边的窗外，能看见树吗？",
+    "下午有点犯困，我去洗把脸",
+    "有点想吃刚出炉的面包了",
+];
+const EVENING_LINES: &[&str] = &[
+    "今天过得怎么样？",
+    "要不要一起挑部电影？",
+    "晚饭吃到喜欢的菜了吗？",
+    "我往旁边挪挪，咱俩一起看",
+    "我喜欢晚上这会儿，能慢慢来",
+    "这个点，想开盏小灯听听歌",
+    "今天有哪件小事让你笑了吗？",
+    "今晚想做点什么？我陪你",
+];
+const LATE_LINES: &[&str] = &[
+    "毯子够大，分你一半",
+    "我把声音放轻一点",
+    "这么安静，连翻页声都听得见",
+    "有点困了，我靠着你坐会儿",
+    "睡前还想听首歌吗？",
+    "我在呢，你慢慢收尾",
+    "先说声晚安，免得一会儿睡着了",
+    "我打了个哈欠，传给你了吗？",
+];
 
 /// 波波的「今日一句」：先看时段，再看有没有数据，从候选里按「日期 + 时段」稳定地选一句。
 pub fn bobo_daily_line(ctx: &DailyContext, tod: TimeOfDay) -> String {
-    let day = ctx.day.unwrap_or(Date::MIN);
-    let mut pool: Vec<String> = Vec::new();
-    let has_data = ctx.screen_secs > 0 || !ctx.input.is_zero();
-    match tod {
-        TimeOfDay::LateNight => pool.extend(LATE_LINES.iter().map(|s| s.to_string())),
-        TimeOfDay::Morning if !has_data => {
-            pool.extend(MORNING_EMPTY.iter().map(|s| s.to_string()));
-        }
-        TimeOfDay::Noon => pool.extend(NOON_LINES.iter().map(|s| s.to_string())),
-        TimeOfDay::Evening => pool.extend(EVENING_LINES.iter().map(|s| s.to_string())),
-        _ => {}
-    }
-    if has_data {
-        if let Some(fun) = pick_fun(&ctx.input, ctx.screen_secs, day) {
-            pool.push(fun);
-        }
-        if let Some(app) = ctx.top_app.as_deref().filter(|a| !a.is_empty()) {
-            pool.push(format!("今天和 {app} 待得最久"));
-        }
-        if ctx.screen_secs >= 60 {
-            pool.push(format!(
-                "今天我们已经见了 {}",
-                format_duration(ctx.screen_secs)
-            ));
-        }
-    }
     if ctx.days_together > 1 && ctx.days_together % 100 == 0 {
         // 整百天优先
         return format!("我们认识 {} 天啦", ctx.days_together);
     }
-    if pool.is_empty() {
-        pool.push("今天也在这里陪你".to_string());
+    let day = ctx.day.unwrap_or(Date::MIN);
+    // 气泡会保留一个时段。换算留给下方实时更新的卡片，避免念两遍或数字对不上。
+    let mut pool = match tod {
+        TimeOfDay::Morning => MORNING_LINES,
+        TimeOfDay::Noon => NOON_LINES,
+        TimeOfDay::Afternoon => AFTERNOON_LINES,
+        TimeOfDay::Evening => EVENING_LINES,
+        TimeOfDay::LateNight => LATE_LINES,
     }
-    let i = stable_index(day, tod.salt(), pool.len());
-    pool.swap_remove(i)
+    .to_vec();
+    if ctx.input.keys > 0 {
+        pool.push("你敲键盘，我在旁边打拍子");
+    }
+    let app = ctx.top_app.as_deref().unwrap_or_default();
+    if ctx.screen_secs > 0 && !app.is_empty() {
+        pool.push("今天陪你最久的是 {app}");
+    }
+    daily(&pool, day, tod.salt()).replace("{app}", app)
 }
 
 /// 报告类型（周报 / 月报 / 年度回响）的称呼。
@@ -162,28 +197,42 @@ pub fn report_summary_line(
     seed_day: Date,
 ) -> String {
     let noun = period.noun();
-    if total_secs <= 0 && input.is_zero() {
-        return format!("{noun}我们没怎么见面，下次见");
+    let mut pool = Vec::new();
+    if total_secs > 0 {
+        let duration = format_duration(total_secs);
+        pool.push(format!("咱俩前前后后见了 {duration}"));
+        pool.push(format!("我在屏幕这头陪了你 {duration}"));
+        if let Some(app) = top_app.filter(|a| !a.is_empty()) {
+            pool.push(format!("陪你最久的应用是 {app}"));
+        }
     }
-    let mut pool = vec![format!(
-        "{noun}，我们一起度过了 {}",
-        format_duration(total_secs)
-    )];
-    if let Some(app) = top_app.filter(|a| !a.is_empty()) {
-        pool.push(format!("{noun}，{app} 是你最常打开的那扇窗"));
-    }
-    if input.keys > 0 {
+    let pages = book_pages(input.keys);
+    if pages >= 1.0 {
         pool.push(format!(
-            "{noun}敲下的字，够打完 {} 页《小王子》",
-            format_amount(super::book_pages(input.keys))
+            "敲过的键，够写满 {} 页日记",
+            format_amount(pages.floor())
         ));
     }
-    if input.mouse_mm > 0 {
+    let laps = track_laps(input.mouse_mm);
+    if laps >= 1.0 {
         pool.push(format!(
-            "{noun}鼠标绕操场跑了 {} 圈，辛苦啦",
-            format_amount(super::track_laps(input.mouse_mm))
+            "跟着鼠标，咱俩能绕操场走 {} 圈",
+            format_amount(laps)
         ));
+    }
+    if input.clicks() > 0 {
+        pool.push(format!(
+            "要是每点一下都算个赞，能送你 {} 个",
+            format_count(input.clicks())
+        ));
+    }
+    if pool.is_empty() {
+        return if input.is_zero() {
+            format!("{noun}我们没怎么见面，下次见")
+        } else {
+            format!("{noun}，咱俩也见过面了")
+        };
     }
     let i = stable_index(seed_day, 200 + period as u64, pool.len());
-    pool.swap_remove(i)
+    format!("{noun}，{}", pool.swap_remove(i))
 }

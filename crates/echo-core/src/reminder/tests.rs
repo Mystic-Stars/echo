@@ -246,13 +246,20 @@ fn reminder_copy_is_gentle() {
             percent: 100,
         },
     ];
-    for k in &kinds {
-        let m = reminder_message(k, day);
-        assert!(!m.title.is_empty() && !m.body.is_empty());
-        for s in [&m.title, &m.body] {
-            assert!(!s.contains('！') && !s.contains('!'), "{s}");
-            assert!(!s.contains("必须") && !s.contains("应该"), "{s}");
+    for i in 0..30 {
+        let day = day + time::Duration::days(i);
+        for k in &kinds {
+            let m = reminder_message(k, day);
+            assert_eq!(m, reminder_message(k, day));
+            assert!(!m.title.is_empty() && !m.body.is_empty());
+            for s in [&m.title, &m.body] {
+                assert!(!s.contains('！') && !s.contains('!'), "{s}");
+                assert!(!s.contains("必须") && !s.contains("应该"), "{s}");
+            }
         }
+        assert!(reminder_message(&kinds[0], day).body.contains("50 分钟"));
+        assert!(reminder_message(&kinds[1], day).body.contains("20 秒"));
+        assert!(reminder_message(&kinds[2], day).body.contains("0:30"));
     }
     assert!(reminder_message(&kinds[3], day).body.contains("12 分钟"));
     assert!(
