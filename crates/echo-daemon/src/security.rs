@@ -10,8 +10,8 @@ use std::path::Path;
 use windows_sys::Win32::Foundation::{FALSE, HANDLE, HWND, LocalFree};
 use windows_sys::Win32::Security::{
     DuplicateTokenEx, GetTokenInformation, SECURITY_ATTRIBUTES, SecurityImpersonation,
-    TOKEN_ADJUST_DEFAULT, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_ELEVATION, TOKEN_QUERY,
-    TOKEN_USER, TokenElevation, TokenPrimary, TokenUser,
+    TOKEN_ADJUST_DEFAULT, TOKEN_ADJUST_SESSIONID, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE,
+    TOKEN_ELEVATION, TOKEN_QUERY, TOKEN_USER, TokenElevation, TokenPrimary, TokenUser,
 };
 use windows_sys::Win32::System::Threading::{
     CreateProcessWithTokenW, GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_INFORMATION,
@@ -208,7 +208,14 @@ fn shell_primary_token() -> io::Result<OwnedHandle> {
         ));
     }
     let mut primary: HANDLE = std::ptr::null_mut();
-    let access = TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT;
+    // `CreateProcessWithTokenW` 经由 Secondary Logon (seclogon) 服务创建进程，
+    // 内部必须具备 `TOKEN_ADJUST_DEFAULT | TOKEN_ADJUST_SESSIONID` 句柄权限，否则报 ERROR_ACCESS_DENIED (5)。
+    // `DuplicateTokenEx` 授予该句柄掩码本身不需要 `SeTcbPrivilege`。
+    let access = TOKEN_QUERY
+        | TOKEN_DUPLICATE
+        | TOKEN_ASSIGN_PRIMARY
+        | TOKEN_ADJUST_DEFAULT
+        | TOKEN_ADJUST_SESSIONID;
     if unsafe {
         DuplicateTokenEx(
             shell_token.0,
