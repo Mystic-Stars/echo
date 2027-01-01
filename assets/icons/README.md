@@ -1,6 +1,6 @@
 # 图标（Lucide）
 
-本目录的界面图标取自 [Lucide](https://lucide.dev)（https://github.com/lucide-icons/lucide），文件名即 Lucide 图标名。
+本目录的界面图标取自 [Lucide](https://lucide.dev)（https://github.com/lucide-icons/lucide%EF%BC%89%EF%BC%8C%E6%96%87%E4%BB%B6%E5%90%8D%E5%8D%B3 Lucide 图标名。
 
 - 许可：**ISC License**，Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022.
   ISC 允许在保留版权声明的前提下自由使用、修改和分发；关于页 / 安装包的第三方许可清单里需要列出 Lucide。
