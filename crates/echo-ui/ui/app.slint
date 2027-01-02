@@ -39,13 +39,14 @@ component Sidebar inherits Rectangle {
     background: Theme.bg-sidebar;
     width: Theme.sidebar-width;
 
-    /// 当前页对应的导航项：0–4 上方五项，5 设置，-1 没有（不会出现，兜底）
+    /// 当前页对应的导航项：上方 4 或 5 项（0..3/4），5 设置，-1 没有（兜底）
+    property <int> notifications-slot: Router.show-gamepad ? 4 : 3;
     property <int> selected: Router.current == Page.home || Router.current == Page.achievements
         || (Router.current == Page.report && ReportData.back-page == Page.home) ? 0
         : Router.current == Page.screen || (Router.current == Page.report && ReportData.back-page == Page.screen) ? 1
         : Router.current == Page.keyboard ? 2
-        : Router.current == Page.gamepad ? 3
-        : Router.current == Page.notifications ? 4
+        : (Router.current == Page.gamepad && Router.show-gamepad) ? 3
+        : Router.current == Page.notifications ? root.notifications-slot
         : Router.current == Page.settings ? 5
         : -1;
 
@@ -96,7 +97,7 @@ component Sidebar inherits Rectangle {
                 selected: root.selected == 2;
                 clicked => { Router.go(Page.keyboard); }
             }
-            NavItem {
+            if Router.show-gamepad: NavItem {
                 icon: Icons.gamepad-2;
                 motion: NavMotion.tilt;
                 text: "手柄统计";
@@ -108,8 +109,8 @@ component Sidebar inherits Rectangle {
                 icon: Icons.bell;
                 motion: NavMotion.ring;
                 text: "通知管理";
-                shortcut: "Ctrl+5";
-                selected: root.selected == 4;
+                shortcut: Router.show-gamepad ? "Ctrl+5" : "Ctrl+4";
+                selected: root.selected == root.notifications-slot;
                 clicked => { Router.go(Page.notifications); }
             }
         }
@@ -203,8 +204,11 @@ export component AppWindow inherits Window {
                 if (event.text == "1") { Router.go(Page.home); return accept; }
                 if (event.text == "2") { Router.go(Page.screen); return accept; }
                 if (event.text == "3") { Router.go(Page.keyboard); return accept; }
-                if (event.text == "4") { Router.go(Page.gamepad); return accept; }
-                if (event.text == "5") { Router.go(Page.notifications); return accept; }
+                if (event.text == "4") {
+                    Router.go(Router.show-gamepad ? Page.gamepad : Page.notifications);
+                    return accept;
+                }
+                if (event.text == "5" && Router.show-gamepad) { Router.go(Page.notifications); return accept; }
                 if (event.text == ",") { Router.go(Page.settings); return accept; }
             }
             if (event.text == Key.Escape) {

@@ -76,6 +76,10 @@ pub fn navigate(ui: &AppWindow, page: &str) {
         crate::pages::report::open(ui, kind, Page::Home);
         return;
     }
+    if target == Page::Gamepad && !ui.global::<Router>().get_show_gamepad() {
+        ui.global::<Router>().invoke_go(Page::Home);
+        return;
+    }
     ui.global::<Router>().invoke_go(target);
 }
 

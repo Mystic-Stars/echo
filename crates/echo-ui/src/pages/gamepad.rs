@@ -8,6 +8,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::mpsc;
 
+use echo_core::config::GamepadMode;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use super::input_stats::{self, Period};
@@ -112,12 +113,29 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
 
     let weak = Rc::downgrade(&state);
     ctx.on_page_shown(move |page| {
-        if page == Page::Gamepad
-            && let Some(state) = weak.upgrade()
+        let Some(state) = weak.upgrade() else { return };
+        if let Some(ui) = state.ui.upgrade()
+            && state.ctx.config().record.gamepad == GamepadMode::Auto
+            && !ui.global::<Router>().get_show_gamepad()
         {
+            refresh_visibility(&ui, &state.ctx);
+        }
+        if page == Page::Gamepad {
             state.refresh(false);
         }
     });
+    {
+        let weak = Rc::downgrade(&state);
+        crate::window::on_device_change(move || {
+            let Some(state) = weak.upgrade() else { return };
+            if state.ctx.config().record.gamepad == GamepadMode::Auto
+                && let Some(ui) = state.ui.upgrade()
+            {
+                refresh_visibility(&ui, &state.ctx);
+            }
+        });
+    }
+    refresh_visibility(ui, ctx);
     super::live::subscribe(ui, ctx, Page::Gamepad, || {
         STATE.with(|slot| {
             if let Some(s) = slot.borrow().as_ref()
@@ -289,6 +307,78 @@ impl GamepadState {
     }
 }
 
+/// 根据配置模式、历史记录（`None` 表示查询失败/未知）和当前手柄连接状态，决定侧边栏是否展示手柄入口。
+pub(crate) fn should_show_gamepad(
+    mode: GamepadMode,
+    has_history: Option<bool>,
+    connected: bool,
+) -> bool {
+    match mode {
+        GamepadMode::On => true,
+        GamepadMode::Off => false,
+        GamepadMode::Auto => has_history.unwrap_or(true) || connected,
+    }
+}
+
+#[cfg(not(test))]
+fn any_xinput_connected() -> bool {
+    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+    use windows_sys::Win32::UI::Input::XboxController::{
+        XINPUT_STATE, XInputGetState, XUSER_MAX_COUNT,
+    };
+    for slot in 0..XUSER_MAX_COUNT {
+        let mut state = XINPUT_STATE::default();
+        // SAFETY: slot 在 0..XUSER_MAX_COUNT 范围内，state 是有效输出缓冲区。
+        if unsafe { XInputGetState(slot, &mut state) } == ERROR_SUCCESS {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+fn any_xinput_connected() -> bool {
+    false
+}
+
+/// 按当前配置与数据库/手柄状态同步侧边栏入口；若关闭时正停在手柄页则自动退回主页。
+pub(crate) fn refresh_visibility(ui: &AppWindow, ctx: &AppCtx) {
+    let mode = ctx.config().record.gamepad;
+    let show = match mode {
+        GamepadMode::On => true,
+        GamepadMode::Off => false,
+        GamepadMode::Auto => {
+            let has_history =
+                match ctx.with_db(|db| echo_core::stats::has_gamepad_history(db.conn())) {
+                    Some(Ok(exists)) => Some(exists),
+                    Some(Err(e)) => {
+                        echo_core::log_warn!("手柄统计：查询历史记录失败，暂保留入口：{e}");
+                        None
+                    }
+                    None if !ctx.db_exists() => Some(false),
+                    None => None,
+                };
+            let connected = has_history == Some(false) && any_xinput_connected();
+            should_show_gamepad(mode, has_history, connected)
+        }
+    };
+    let router = ui.global::<Router>();
+    router.set_show_gamepad(show);
+    if !show && router.get_current() == Page::Gamepad {
+        router.invoke_go(Page::Home);
+    }
+}
+
+pub(super) fn refresh_visibility_current() {
+    STATE.with(|slot| {
+        if let Some(state) = slot.borrow().as_ref()
+            && let Some(ui) = state.ui.upgrade()
+        {
+            refresh_visibility(&ui, &state.ctx);
+        }
+    });
+}
+
 pub(super) fn data_changed() {
     STATE.with(|slot| {
         let Some(state) = slot.borrow().clone() else {
@@ -329,4 +419,26 @@ fn spawn_worker(generation: u64) -> mpsc::Sender<data::Job> {
         echo_core::log_error!("手柄统计：启动后台查询线程失败：{e}");
     }
     tx
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn visibility_matches_mode_history_and_connection() {
+        assert!(!should_show_gamepad(GamepadMode::Auto, Some(false), false));
+        assert!(should_show_gamepad(GamepadMode::Auto, Some(true), false));
+        assert!(should_show_gamepad(GamepadMode::Auto, Some(false), true));
+        assert!(should_show_gamepad(GamepadMode::Auto, Some(true), true));
+        assert!(should_show_gamepad(GamepadMode::Auto, None, false));
+
+        assert!(should_show_gamepad(GamepadMode::On, Some(false), false));
+        assert!(should_show_gamepad(GamepadMode::On, None, false));
+        assert!(should_show_gamepad(GamepadMode::On, Some(true), true));
+
+        assert!(!should_show_gamepad(GamepadMode::Off, Some(false), false));
+        assert!(!should_show_gamepad(GamepadMode::Off, None, true));
+        assert!(!should_show_gamepad(GamepadMode::Off, Some(true), true));
+    }
 }

@@ -55,6 +55,9 @@ export global SettingsData {
     in property <string> idle-text;
     callback set-day-start(index: int);
     callback set-idle(index: int);
+    /// 手柄统计模式：0 自动 / 1 始终开启 / 2 关闭
+    in-out property <int> gamepad-mode-index;
+    callback set-gamepad-mode(index: int);
     in property <bool> record-failed;
     in property <[string]> zone-options;
     in-out property <int> zone-index;
@@ -198,6 +201,7 @@ export component SettingsPage {
         "3:30", "4:00", "4:30", "5:00", "5:30", "6:00"
     ];
     property <[string]> idle-options: ["3 分钟", "5 分钟", "10 分钟", "15 分钟", "30 分钟"];
+    property <[string]> gamepad-mode-options: ["自动", "始终开启", "关闭"];
 
     property <length> side: max(Theme.content-padding, (root.width - 1400px) / 2);
     property <length> nav-width: clamp((root.width - 2 * root.side) * 0.18, 148px, 224px);
@@ -463,6 +467,22 @@ export component SettingsPage {
                                 placeholder: SettingsData.idle-text;
                                 current-index <=> SettingsData.idle-index;
                                 selected(i) => { SettingsData.set-idle(i); }
+                            }
+                        }
+                        Divider { }
+                        SettingRow {
+                            title: "手柄统计";
+                            description: SettingsData.gamepad-mode-index == 1
+                                ? "始终显示侧边栏入口并启用后台 XInput 采集"
+                                : SettingsData.gamepad-mode-index == 2
+                                    ? "隐藏侧边栏入口并停止后台 XInput 采集，已有历史记录保留"
+                                    : "检测到手柄或已有历史记录时显示入口，未用过手柄时自动隐藏";
+                            Dropdown {
+                                width: 140px;
+                                accessible-label: "手柄统计";
+                                items: root.gamepad-mode-options;
+                                current-index <=> SettingsData.gamepad-mode-index;
+                                selected(i) => { SettingsData.set-gamepad-mode(i); }
                             }
                         }
                         Divider { }

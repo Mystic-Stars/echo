@@ -283,6 +283,9 @@ fn run(a: &Args) -> Result<(), String> {
                     _ => 0,
                 });
         }
+        if page == Page::Gamepad {
+            ui.global::<Router>().set_show_gamepad(true);
+        }
         if page == Page::Report {
             crate::pages::report::open(&ui, 0, Page::Screen);
         } else {

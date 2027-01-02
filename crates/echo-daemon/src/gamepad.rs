@@ -229,6 +229,15 @@ impl GamepadTracker {
         }
     }
 
+    /// 停用采集（配置切到关闭）：停掉高频定时器并清空按键/摇杆基线，
+    /// 但保留 `last_input_ts`，以免正在进行的活跃区间在落盘前被截断。
+    pub fn disable(&mut self, hwnd: HWND) {
+        self.stop(hwnd);
+        for slot in &mut self.slots {
+            slot.clear();
+        }
+    }
+
     /// 锁屏 / 睡眠 / 暂停时清空按键与摇杆基线，避免恢复后产生幽灵边沿。
     pub fn reset(&mut self) {
         self.last_input_ts = 0;
@@ -246,6 +255,24 @@ impl GamepadTracker {
             }
             self.polling = false;
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn seed_active_for_test(&mut self, ts: i64) {
+        self.polling = true;
+        self.last_input_ts = ts;
+        self.slots[0].initialized = true;
+        self.slots[0].buttons_down = XINPUT_GAMEPAD_A;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_polling(&self) -> bool {
+        self.polling
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_initialized_slot(&self) -> bool {
+        self.slots.iter().any(|s| s.initialized)
     }
 }
 

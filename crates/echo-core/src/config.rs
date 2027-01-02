@@ -528,6 +528,58 @@ pub fn format_hex_color((r, g, b): (u8, u8, u8)) -> String {
 
 // ---------------------------------------------------------------- 记录
 
+/// 手柄统计的启用模式（仅影响侧边栏入口与 XInput 后台采集，不删除已有历史数据）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum GamepadMode {
+    /// 自动（默认）：已有历史手柄记录或已连接 XInput 手柄时显示入口；后台按需探测连接
+    #[default]
+    Auto,
+    /// 始终开启：始终显示入口并启用后台采集
+    On,
+    /// 关闭：隐藏侧边栏入口并停止后台 XInput 探测与采集
+    Off,
+}
+
+impl GamepadMode {
+    pub const ALL: [GamepadMode; 3] = [GamepadMode::Auto, GamepadMode::On, GamepadMode::Off];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            GamepadMode::Auto => "auto",
+            GamepadMode::On => "on",
+            GamepadMode::Off => "off",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            GamepadMode::Auto => "自动",
+            GamepadMode::On => "始终开启",
+            GamepadMode::Off => "关闭",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|m| m.as_str().eq_ignore_ascii_case(s.trim()))
+    }
+
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|m| *m == self).unwrap_or(0)
+    }
+
+    pub fn from_index(i: usize) -> Self {
+        Self::ALL.get(i).copied().unwrap_or_default()
+    }
+
+    /// 后台是否启用 XInput 探测与采集。
+    pub fn collects(self) -> bool {
+        !matches!(self, GamepadMode::Off)
+    }
+}
+lenient_str_enum!(GamepadMode);
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Record {
@@ -538,6 +590,8 @@ pub struct Record {
     pub utc_offset_minutes: Option<i32>,
     /// 多少分钟无输入算离开
     pub idle_minutes: u32,
+    /// 手柄统计模式：自动（默认）/ 始终开启 / 关闭
+    pub gamepad: GamepadMode,
     /// 不记录的应用（exe 名，大小写不敏感，例如 `KeePass.exe`）
     pub excluded_apps: Vec<String>,
     /// 完整快捷键白名单。缺省沿用默认组合，显式空列表表示不统计快捷键。
@@ -559,6 +613,7 @@ impl Default for Record {
             day_start_minute: 0,
             idle_minutes: 5,
             utc_offset_minutes: None,
+            gamepad: GamepadMode::Auto,
             excluded_apps: Vec::new(),
             shortcuts: crate::shortcuts::defaults(),
             shortcut_capture_all: false,
@@ -1193,5 +1248,28 @@ mode = \"webdav_compat\"
         for bad in ["", "#fff", "#12345", "#1234567", "#GGGGGG", "+1+2+3", "red"] {
             assert_eq!(parse_hex_color(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn gamepad_mode_roundtrip_and_lenient_fallback() {
+        for (i, mode) in GamepadMode::ALL.into_iter().enumerate() {
+            assert_eq!(mode.index(), i);
+            assert_eq!(GamepadMode::from_index(i), mode);
+            assert_eq!(GamepadMode::parse(mode.as_str()), Some(mode));
+            assert!(!mode.label().is_empty());
+        }
+        assert_eq!(GamepadMode::default(), GamepadMode::Auto);
+        assert!(GamepadMode::Auto.collects());
+        assert!(GamepadMode::On.collects());
+        assert!(!GamepadMode::Off.collects());
+        assert_eq!(GamepadMode::from_index(99), GamepadMode::Auto);
+        assert_eq!(GamepadMode::parse(" OFF "), Some(GamepadMode::Off));
+
+        let parsed: Config = toml::from_str("[record]\ngamepad = \"off\"\n").unwrap();
+        assert_eq!(parsed.record.gamepad, GamepadMode::Off);
+        let fallback: Config = toml::from_str("[record]\ngamepad = \"unknown\"\n").unwrap();
+        assert_eq!(fallback.record.gamepad, GamepadMode::Auto);
+        let omitted: Config = toml::from_str("[record]\nidle_minutes = 10\n").unwrap();
+        assert_eq!(omitted.record.gamepad, GamepadMode::Auto);
     }
 }

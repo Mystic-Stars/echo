@@ -62,6 +62,7 @@ struct State {
     ui: RefCell<Option<slint::Weak<AppWindow>>>,
     on_setting_change: RefCell<Option<Rc<dyn Fn()>>>,
     on_shown: RefCell<Option<Rc<dyn Fn()>>>,
+    on_device_change: RefCell<Option<Rc<dyn Fn()>>>,
 }
 
 thread_local! {
@@ -78,6 +79,7 @@ thread_local! {
         ui: RefCell::new(None),
         on_setting_change: RefCell::new(None),
         on_shown: RefCell::new(None),
+        on_device_change: RefCell::new(None),
     };
 }
 
@@ -119,6 +121,11 @@ pub fn attributes_hook(p: Placement) -> impl Fn(WindowAttributes) -> WindowAttri
 /// 窗口显示或从最小化恢复时调用。
 pub fn on_shown(f: impl Fn() + 'static) {
     STATE.with(|s| *s.on_shown.borrow_mut() = Some(Rc::new(f)));
+}
+
+/// 系统设备热插拔（`WM_DEVICECHANGE`）时调用，用于手柄自动显隐。
+pub fn on_device_change(f: impl Fn() + 'static) {
+    STATE.with(|s| *s.on_device_change.borrow_mut() = Some(Rc::new(f)));
 }
 
 fn notify_shown() {
@@ -506,6 +513,11 @@ unsafe extern "system" fn subclass_proc(
             WM_SETTINGCHANGE | WM_THEMECHANGED => {
                 if let Some(f) = STATE.with(|s| s.on_setting_change.borrow().clone()) {
                     slint::Timer::single_shot(Duration::from_millis(50), move || f());
+                }
+            }
+            WM_DEVICECHANGE => {
+                if let Some(f) = STATE.with(|s| s.on_device_change.borrow().clone()) {
+                    slint::Timer::single_shot(Duration::from_millis(120), move || f());
                 }
             }
             WM_NCDESTROY => {
