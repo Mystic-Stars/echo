@@ -307,12 +307,16 @@ impl GamepadState {
     }
 }
 
-/// 根据配置模式、历史记录和当前手柄连接状态，决定侧边栏是否展示手柄入口。
-pub(crate) fn should_show_gamepad(mode: GamepadMode, has_history: bool, connected: bool) -> bool {
+/// 根据配置模式、历史记录（`None` 表示查询失败/未知）和当前手柄连接状态，决定侧边栏是否展示手柄入口。
+pub(crate) fn should_show_gamepad(
+    mode: GamepadMode,
+    has_history: Option<bool>,
+    connected: bool,
+) -> bool {
     match mode {
         GamepadMode::On => true,
         GamepadMode::Off => false,
-        GamepadMode::Auto => has_history || connected,
+        GamepadMode::Auto => has_history.unwrap_or(true) || connected,
     }
 }
 
@@ -344,10 +348,17 @@ pub(crate) fn refresh_visibility(ui: &AppWindow, ctx: &AppCtx) {
         GamepadMode::On => true,
         GamepadMode::Off => false,
         GamepadMode::Auto => {
-            let has_history = ctx
-                .with_db(|db| echo_core::stats::has_gamepad_history(db.conn()).unwrap_or(false))
-                .unwrap_or(false);
-            let connected = !has_history && any_xinput_connected();
+            let has_history =
+                match ctx.with_db(|db| echo_core::stats::has_gamepad_history(db.conn())) {
+                    Some(Ok(exists)) => Some(exists),
+                    Some(Err(e)) => {
+                        echo_core::log_warn!("手柄统计：查询历史记录失败，暂保留入口：{e}");
+                        None
+                    }
+                    None if !ctx.db_exists() => Some(false),
+                    None => None,
+                };
+            let connected = has_history == Some(false) && any_xinput_connected();
             should_show_gamepad(mode, has_history, connected)
         }
     };
@@ -416,15 +427,18 @@ mod tests {
 
     #[test]
     fn visibility_matches_mode_history_and_connection() {
-        assert!(!should_show_gamepad(GamepadMode::Auto, false, false));
-        assert!(should_show_gamepad(GamepadMode::Auto, true, false));
-        assert!(should_show_gamepad(GamepadMode::Auto, false, true));
-        assert!(should_show_gamepad(GamepadMode::Auto, true, true));
+        assert!(!should_show_gamepad(GamepadMode::Auto, Some(false), false));
+        assert!(should_show_gamepad(GamepadMode::Auto, Some(true), false));
+        assert!(should_show_gamepad(GamepadMode::Auto, Some(false), true));
+        assert!(should_show_gamepad(GamepadMode::Auto, Some(true), true));
+        assert!(should_show_gamepad(GamepadMode::Auto, None, false));
 
-        assert!(should_show_gamepad(GamepadMode::On, false, false));
-        assert!(should_show_gamepad(GamepadMode::On, true, true));
+        assert!(should_show_gamepad(GamepadMode::On, Some(false), false));
+        assert!(should_show_gamepad(GamepadMode::On, None, false));
+        assert!(should_show_gamepad(GamepadMode::On, Some(true), true));
 
-        assert!(!should_show_gamepad(GamepadMode::Off, false, false));
-        assert!(!should_show_gamepad(GamepadMode::Off, true, true));
+        assert!(!should_show_gamepad(GamepadMode::Off, Some(false), false));
+        assert!(!should_show_gamepad(GamepadMode::Off, None, true));
+        assert!(!should_show_gamepad(GamepadMode::Off, Some(true), true));
     }
 }

@@ -124,6 +124,13 @@ impl AppCtx {
         self.db.borrow_mut().take();
     }
 
+    /// 数据库文件是否已存在；无法确认（路径异常或权限错误）时按存在处理，避免误判为空库。
+    pub fn db_exists(&self) -> bool {
+        self.db_path
+            .as_deref()
+            .is_none_or(|p| p.try_exists().unwrap_or(true))
+    }
+
     /// 页面被切换到前台时回调（第一次显示时加载数据、每次进入时刷新等）。
     pub fn on_page_shown(&self, f: impl Fn(Page) + 'static) {
         self.page_listeners.borrow_mut().push(Box::new(f));

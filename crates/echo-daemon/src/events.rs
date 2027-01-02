@@ -326,8 +326,7 @@ impl Daemon {
             self.restore_shortcut_limit(now_unix());
         }
         if !self.config.record.gamepad.collects() {
-            self.gamepad.stop(self.hwnd);
-            self.gamepad.reset();
+            self.gamepad.disable(self.hwnd);
         } else if gamepad_changed {
             self.poll_gamepad(true);
         }
@@ -781,6 +780,9 @@ mod tests {
             path.clone(),
             dir.join("echo.db"),
         );
+        d.gamepad.seed_active_for_test(1234);
+        assert!(d.gamepad.is_polling());
+        assert!(d.gamepad.has_initialized_slot());
 
         let mut next = d.config.clone();
         next.record.gamepad = echo_core::config::GamepadMode::Off;
@@ -790,8 +792,14 @@ mod tests {
             Response::Ok
         ));
         assert_eq!(d.config.record.gamepad, echo_core::config::GamepadMode::Off);
+        assert!(!d.gamepad.is_polling());
+        assert!(!d.gamepad.has_initialized_slot());
+        assert_eq!(d.gamepad.last_input_ts(), 1234);
+
         d.poll_gamepad(true);
-        assert_eq!(d.gamepad.last_input_ts(), 0);
+        assert!(!d.gamepad.is_polling());
+        assert!(!d.gamepad.has_initialized_slot());
+        assert_eq!(d.gamepad.last_input_ts(), 1234);
 
         std::fs::remove_file(path).unwrap();
         std::fs::remove_dir(dir).unwrap();

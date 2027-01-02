@@ -888,9 +888,12 @@ fn poll_rollback_result(
             *state.rollback_id.lock().unwrap() = None;
             match result {
                 Ok(report) => {
+                    ctx.release_database();
                     if ctx.reload_config_from_disk() {
                         crate::theme::apply(&ui, &ctx.config().appearance);
                         crate::pages::settings::load_from_config(&ui, &ctx);
+                    } else {
+                        crate::pages::gamepad::refresh_visibility(&ui, &ctx);
                     }
                     load_fields(&ui, &ctx, &state);
                     let tz = ctx.config().record.time_zone();

@@ -274,6 +274,22 @@ fn preferences_and_first_sync() {
         Config::load(&path).unwrap().record.gamepad,
         GamepadMode::Auto
     );
+
+    // 模拟清空历史记录后，自动模式刷新应隐藏手柄入口。
+    {
+        let db = echo_core::Db::open(&dir.join("echo.db")).unwrap();
+        echo_core::export::delete_all_data(&db).unwrap();
+    }
+    crate::pages::gamepad::refresh_visibility(&ui, &ctx);
+    assert!(!router.get_show_gamepad());
+
+    // 数据库文件存在但无法打开时，自动模式保守保留入口，避免误隐已有历史；关闭模式仍隐藏。
+    ctx.release_database();
+    std::fs::write(dir.join("echo.db"), b"not a sqlite file").unwrap();
+    crate::pages::gamepad::refresh_visibility(&ui, &ctx);
+    assert!(router.get_show_gamepad());
+    data.invoke_set_gamepad_mode(GamepadMode::Off.index() as i32);
+    assert!(!router.get_show_gamepad());
     ctx.release_database();
 
     ctx.pipe.finish();
