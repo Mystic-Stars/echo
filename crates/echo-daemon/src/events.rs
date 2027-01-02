@@ -279,6 +279,7 @@ impl Daemon {
         self.config_stamp = stamp;
         let filter_changed = !self.config.record.same_app_filter(&next.record);
         let paths_changed = self.config.record.excluded_paths != next.record.excluded_paths;
+        let gamepad_changed = self.config.record.gamepad != next.record.gamepad;
         if self.config.record.shortcuts != next.record.shortcuts {
             self.rec.set_shortcuts(&next.record.shortcuts);
         }
@@ -323,6 +324,12 @@ impl Daemon {
         self.rec.set_day_start(self.config.day_start());
         if reload_shortcuts {
             self.restore_shortcut_limit(now_unix());
+        }
+        if !self.config.record.gamepad.collects() {
+            self.gamepad.stop(self.hwnd);
+            self.gamepad.reset();
+        } else if gamepad_changed {
+            self.poll_gamepad(true);
         }
         self.scheduler.on_config(&self.config);
         self.refresh_tray(now_unix());
@@ -758,5 +765,35 @@ mod tests {
         setting.len = 4;
         setting.id = GUID::default();
         assert_eq!(parse(&setting), None);
+    }
+
+    #[test]
+    fn reload_config_applies_gamepad_mode_and_stops_when_off() {
+        let dir = std::env::temp_dir().join(format!("echo-reload-gamepad-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        let cfg = Config::default();
+        cfg.save(&path).unwrap();
+        let mut d = Daemon::new(
+            std::ptr::null_mut(),
+            echo_core::Db::open_in_memory().unwrap(),
+            cfg,
+            path.clone(),
+            dir.join("echo.db"),
+        );
+
+        let mut next = d.config.clone();
+        next.record.gamepad = echo_core::config::GamepadMode::Off;
+        next.save(&path).unwrap();
+        assert!(matches!(
+            d.handle_request(Request::ReloadConfig).0,
+            Response::Ok
+        ));
+        assert_eq!(d.config.record.gamepad, echo_core::config::GamepadMode::Off);
+        d.poll_gamepad(true);
+        assert_eq!(d.gamepad.last_input_ts(), 0);
+
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
     }
 }

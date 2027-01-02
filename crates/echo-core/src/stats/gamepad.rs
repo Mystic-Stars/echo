@@ -70,6 +70,17 @@ pub fn to_button_heat(counts: &[(u8, i64)]) -> Vec<GamepadButtonHeat> {
         .collect()
 }
 
+/// 数据库里是否已有任意一条手柄记录（用于「自动」模式判断是否展示侧边栏入口）。
+pub fn has_gamepad_history(conn: &Connection) -> Result<bool> {
+    let exists: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM gamepad_minute LIMIT 1)
+             OR EXISTS(SELECT 1 FROM gamepad_button_hour LIMIT 1)",
+        [],
+        |r| r.get(0),
+    )?;
+    Ok(exists)
+}
+
 /// 区间内手柄汇总（排除应用不计入）。
 pub fn gamepad_totals(conn: &Connection, range: TimeRange) -> Result<GamepadCounts> {
     Ok(conn.query_row(
@@ -272,5 +283,32 @@ mod tests {
         assert_eq!(s.buttons[0].level, 4);
         assert_eq!(s.hourly[20], 45);
         assert_eq!(s.hourly[21], 5);
+    }
+
+    #[test]
+    fn has_gamepad_history_checks_both_tables() {
+        let db = Db::open_in_memory().unwrap();
+        assert!(!has_gamepad_history(db.conn()).unwrap());
+
+        db.conn()
+            .execute(
+                "INSERT INTO gamepad_button_hour(hour_ts, button, count) VALUES(3600, 0, 5)",
+                [],
+            )
+            .unwrap();
+        assert!(has_gamepad_history(db.conn()).unwrap());
+
+        db.conn()
+            .execute("DELETE FROM gamepad_button_hour", [])
+            .unwrap();
+        assert!(!has_gamepad_history(db.conn()).unwrap());
+
+        db.conn()
+            .execute(
+                "INSERT INTO gamepad_minute(minute_ts, app_id, buttons) VALUES(60, 1, 3)",
+                [],
+            )
+            .unwrap();
+        assert!(has_gamepad_history(db.conn()).unwrap());
     }
 }

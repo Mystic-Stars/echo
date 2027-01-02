@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::KeyboardData;
-use echo_core::config::{Config, FontSize, KeyboardLayout, SyncProvider};
+use echo_core::config::{Config, FontSize, GamepadMode, KeyboardLayout, SyncProvider};
 use slint::Model;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
@@ -236,6 +236,46 @@ fn preferences_and_first_sync() {
     serving.join().unwrap();
     sync.invoke_sync_disable();
     assert!(!Config::load(&dir.join("config.toml")).unwrap().sync.enabled);
+
+    let router = ui.global::<Router>();
+    assert_eq!(
+        data.get_gamepad_mode_index(),
+        GamepadMode::Auto.index() as i32
+    );
+    assert!(!router.get_show_gamepad());
+
+    data.invoke_set_gamepad_mode(GamepadMode::On.index() as i32);
+    assert!(router.get_show_gamepad());
+    assert_eq!(Config::load(&path).unwrap().record.gamepad, GamepadMode::On);
+
+    router.invoke_go(Page::Gamepad);
+    assert_eq!(router.get_current(), Page::Gamepad);
+    data.invoke_set_gamepad_mode(GamepadMode::Off.index() as i32);
+    assert!(!router.get_show_gamepad());
+    assert_eq!(router.get_current(), Page::Home);
+    assert_eq!(
+        Config::load(&path).unwrap().record.gamepad,
+        GamepadMode::Off
+    );
+
+    {
+        let db = echo_core::Db::open(&dir.join("echo.db")).unwrap();
+        db.conn()
+            .execute(
+                "INSERT INTO gamepad_minute(minute_ts, app_id, buttons) VALUES(60, 1, 12)",
+                [],
+            )
+            .unwrap();
+    }
+    ctx.release_database();
+    data.invoke_set_gamepad_mode(GamepadMode::Auto.index() as i32);
+    assert!(router.get_show_gamepad());
+    assert_eq!(
+        Config::load(&path).unwrap().record.gamepad,
+        GamepadMode::Auto
+    );
+    ctx.release_database();
+
     ctx.pipe.finish();
     ui.hide().unwrap();
 }

@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use echo_core::Db;
-use echo_core::config::same_folder;
+use echo_core::config::{GamepadMode, same_folder};
 use echo_core::daytime::{self, TimeZone};
 use echo_core::import::ImportSummary;
 use echo_core::ipc::{PauseFor, Request, Response};
@@ -203,6 +203,8 @@ pub(crate) fn load_from_config(ui: &AppWindow, ctx: &AppCtx) {
     data.set_day_start_text(format!("{}:{:02}", r.day_start_hour, r.day_start_minute).into());
     data.set_idle_index(idle_index(r.idle_minutes));
     data.set_idle_text(format!("{} 分钟", r.idle_minutes).into());
+    data.set_gamepad_mode_index(r.gamepad.index() as i32);
+    super::gamepad::refresh_visibility(ui, ctx);
 }
 
 // ---------------------------------------------------------------- 记录
@@ -260,6 +262,17 @@ fn setup_record(ui: &AppWindow, ctx: &Rc<AppCtx>) {
             return;
         };
         save_record(&ui, &c, |r| r.idle_minutes = minutes);
+    });
+
+    let (weak, c) = (ui.as_weak(), ctx.clone());
+    data.on_set_gamepad_mode(move |i| {
+        let Some(ui) = weak.upgrade() else { return };
+        let Ok(i) = usize::try_from(i) else { return };
+        if i >= GamepadMode::ALL.len() {
+            return;
+        }
+        let mode = GamepadMode::from_index(i);
+        save_record(&ui, &c, |r| r.gamepad = mode);
     });
 
     let (weak, c) = (ui.as_weak(), ctx.clone());
@@ -690,6 +703,7 @@ fn invalidate_statistics() {
 }
 
 fn refresh_after_changes(ui: &AppWindow) {
+    super::gamepad::refresh_visibility_current();
     let router = ui.global::<crate::Router>();
     let page = router.get_current();
     if page == Page::Settings {

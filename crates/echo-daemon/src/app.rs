@@ -269,6 +269,11 @@ impl Daemon {
     }
 
     pub fn poll_gamepad(&mut self, discover: bool) {
+        if !self.config.record.gamepad.collects() {
+            self.gamepad.stop(self.hwnd);
+            self.gamepad.reset();
+            return;
+        }
         self.gamepad.poll(
             self.hwnd,
             &mut self.rec,

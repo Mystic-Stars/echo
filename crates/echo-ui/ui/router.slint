@@ -8,6 +8,8 @@ export enum Page { home, screen, keyboard, gamepad, notifications, settings, rep
 
 export global Router {
     in-out property <Page> current: Page.home;
+    /// 侧边栏是否展示「手柄统计」入口（受 设置 → 记录 → 手柄统计 模式控制）
+    in-out property <bool> show-gamepad: false;
     /// 切换完成后触发（Rust 用来刷新对应页面的数据）
     callback navigated(page: Page);
 
